@@ -1,12 +1,4 @@
 -- =============================================================================
---  PARTE DE LUIS (comentada)
---  Todo el contenido de este archivo está dentro de un bloque de comentario para
---  que el gestor no lo ejecute. Para activarlo: borrar la línea que abre el
---  comentario (barra-asterisco, justo debajo de este encabezado) y la línea que
---  lo cierra (asterisco-barra, al final del archivo).
--- =============================================================================
-/*
--- =============================================================================
 --  RutasVenezuela · Carga de datos · Actores
 --  Autor: Luis
 --  Tablas: idioma, generador, validador, visitante, visitante_accesibilidad, guia, guia_especialidad, domina, comercio, institucion, servicio
@@ -205,4 +197,4 @@ SELECT setval(pg_get_serial_sequence('generador', 'id_generador'), (SELECT MAX(i
 SELECT setval(pg_get_serial_sequence('validador', 'id_validador'), (SELECT MAX(id_validador) FROM validador));
 
 COMMIT;
-*/
+

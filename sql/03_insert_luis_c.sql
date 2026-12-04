@@ -1,12 +1,4 @@
 -- =============================================================================
---  PARTE DE LUIS (comentada)
---  Todo el contenido de este archivo está dentro de un bloque de comentario para
---  que el gestor no lo ejecute. Para activarlo: borrar la línea que abre el
---  comentario (barra-asterisco, justo debajo de este encabezado) y la línea que
---  lo cierra (asterisco-barra, al final del archivo).
--- =============================================================================
-/*
--- =============================================================================
 --  RutasVenezuela · Carga de datos · Evaluaciones
 --  Autor: Luis
 --  Tabla: evaluacion
@@ -34,4 +26,4 @@ INSERT INTO evaluacion (codigo_resena, calificacion, indice_seguridad, fecha_emi
     ('RES-0016', 5, 4, '2026-11-17', 'Muy buena atención en la catedral.', TRUE, 'cédula de identidad', 'V-21654987', NULL, NULL, NULL, 'Falcón', 'Miranda', 'Santa Ana', 'Catedral de Coro');
 
 COMMIT;
-*/
+

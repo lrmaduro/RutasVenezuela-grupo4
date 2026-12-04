@@ -1,12 +1,4 @@
 -- =============================================================================
---  PARTE DE LUIS (comentada)
---  Todo el contenido de este archivo está dentro de un bloque de comentario para
---  que el gestor no lo ejecute. Para activarlo: borrar la línea que abre el
---  comentario (barra-asterisco, justo debajo de este encabezado) y la línea que
---  lo cierra (asterisco-barra, al final del archivo).
--- =============================================================================
-/*
--- =============================================================================
 --  RutasVenezuela · Carga de datos · Oferta y acceso
 --  Autor: Luis
 --  Tablas: experiencia, incluye, integra, credencial
@@ -72,4 +64,4 @@ INSERT INTO credencial (codigo_verificacion, fecha_hora_visita, monto_abonado, c
     ('CRD-2026-0012', '2026-12-20 10:00:00', 3600.0, 2, 'emitido', NULL, 'cédula de identidad', 'V-24012345', NULL, NULL, NULL, NULL, 'J-30678943-2', 'Equipo de montaña', 11);
 
 COMMIT;
-*/
+
