@@ -12,6 +12,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, actor, datos: await cargarDatos(actor) });
   } catch (err) {
     console.error("datos:", err instanceof Error ? err.message : err);
-    return NextResponse.json({ ok: false, error: "No se pudieron leer los datos de la base." }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: "No se pudieron leer los datos de la base." },
+      { status: 500 },
+    );
   }
 }

@@ -11,6 +11,9 @@ export async function GET() {
     return NextResponse.json({ ok: true, ...r });
   } catch (err) {
     console.error("health:", err instanceof Error ? err.message : err);
-    return NextResponse.json({ ok: false, error: "no se pudo conectar a la base" }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: "no se pudo conectar a la base" },
+      { status: 500 },
+    );
   }
 }

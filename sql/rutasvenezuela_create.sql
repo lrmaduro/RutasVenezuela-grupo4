@@ -28,7 +28,7 @@ SET client_encoding = 'UTF8';
 -- -----------------------------------------------------------------------------
 -- 0. DROP
 -- -----------------------------------------------------------------------------
-DROP TABLE IF EXISTS evaluacion               CASCADE;
+DROP TABLE IF EXISTS evaluacion               CASCADE; 
 DROP TABLE IF EXISTS incidencia               CASCADE;
 DROP TABLE IF EXISTS integra                  CASCADE;
 DROP TABLE IF EXISTS credencial               CASCADE;
