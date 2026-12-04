@@ -3,8 +3,8 @@
 // Vuelve a crear las tablas: los datos se reinician en cada ejecución.
 //
 // Uso: npm run db:setup [-- --con-seguridad] [-- --con-pruebas]
-//   --con-seguridad  ejecuta también 06_seguridad.sql (crea roles en el servidor)
-//   --con-pruebas    ejecuta también los 07_pruebas_*.sql
+//   --con-seguridad  ejecuta también 09_seguridad.sql (crea roles en el servidor)
+//   --con-pruebas    ejecuta también 10_pruebas.sql
 // Los archivos cuyo contenido está dentro de un bloque de comentario (partes
 // "comentadas") se activan en memoria; los archivos no se modifican.
 import { readFile } from "node:fs/promises";
@@ -32,8 +32,8 @@ async function filesInOrder() {
   const master = await readFile(path.join(sqlDir, "00_ejecutar_todo.sql"), "utf8");
   return [...master.matchAll(/^\\ir\s+(\S+)/gm)]
     .map((m) => m[1])
-    .filter((f) => (args.has("--con-seguridad") || !f.startsWith("06_")))
-    .filter((f) => (args.has("--con-pruebas") || !f.startsWith("07_")));
+    .filter((f) => (args.has("--con-seguridad") || !f.includes("seguridad")))
+    .filter((f) => (args.has("--con-pruebas") || !f.includes("pruebas")));
 }
 
 // Quita el bloque de comentario que envuelve las partes "comentadas".
