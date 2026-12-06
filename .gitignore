@@ -11,3 +11,8 @@ node_modules/
 Thumbs.db
 .vscode/
 .idea/
+
+# Archivos generados y respaldos locales
+.next/
+/package-lock.json
+respaldos/
