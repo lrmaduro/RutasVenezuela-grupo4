@@ -1,12 +1,4 @@
 -- =============================================================================
---  PARTE DE LUIS (comentada)
---  Todo el contenido de este archivo está dentro de un bloque de comentario para
---  que el gestor no lo ejecute. Para activarlo: borrar la línea que abre el
---  comentario (barra-asterisco, justo debajo de este encabezado) y la línea que
---  lo cierra (asterisco-barra, al final del archivo).
--- =============================================================================
-/*
--- =============================================================================
 --  RutasVenezuela · Reportes (Luis)
 --  Autor: Luis
 --  Reportes: REP-03 (demanda de servicios) y REP-06 (experiencias por comercio
@@ -21,7 +13,7 @@
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION fn_rep03_demanda_servicios(p_rif varchar DEFAULT NULL, p_tipologia varchar DEFAULT NULL)
 RETURNS TABLE (comercio varchar, rif varchar, servicio varchar, tipologia varchar,
-               credenciales bigint, canjeadas bigint, beneficiarios bigint, monto_abonado numeric)
+               credenciales bigint, canjeadas bigint, beneficiarios smallint, monto_abonado numeric)
 LANGUAGE sql STABLE AS $fn$
     SELECT m.razon_social, m.rif, s.nombre, s.tipologia,
            count(c.codigo_verificacion),
@@ -53,4 +45,3 @@ SELECT m.razon_social AS comercio, g.num_registro_turistico || ' / ' || g.codigo
   JOIN comercio m ON m.rif = e.rif_comercio
   LEFT JOIN guia g ON (g.num_registro_turistico, g.codigo_licencia) = (e.guia_registro, e.guia_licencia)
  ORDER BY m.razon_social, e.fecha_activacion DESC;
-*/

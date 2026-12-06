@@ -1,12 +1,4 @@
 -- =============================================================================
---  PARTE DE LUIS (comentada)
---  Todo el contenido de este archivo está dentro de un bloque de comentario para
---  que el gestor no lo ejecute. Para activarlo: borrar la línea que abre el
---  comentario (barra-asterisco, justo debajo de este encabezado) y la línea que
---  lo cierra (asterisco-barra, al final del archivo).
--- =============================================================================
-/*
--- =============================================================================
 --  RutasVenezuela · Pruebas (Luis)
 --  Autor: Luis
 --  Reglas: RR-27, RR-28, RR-29, RR-32, RR-33, RR-36, RR-37, RR-47, RR-48, RR-49;
@@ -145,4 +137,4 @@ SELECT pg_temp.verifica('C07 experiencias vigentes de la ruta',
     (SELECT count(*) FROM fn_c07_experiencias_vigentes('Distrito Capital', 'Libertador', 'Ruta del Casco Histórico de Caracas', CURRENT_DATE)) >= 1);
 SELECT pg_temp.verifica('REP-03 devuelve filas', (SELECT count(*) FROM fn_rep03_demanda_servicios()) > 0);
 SELECT pg_temp.verifica('REP-06 devuelve una fila por experiencia', (SELECT count(*) FROM v_rep06_experiencias) = (SELECT count(*) FROM experiencia));
-*/
+
