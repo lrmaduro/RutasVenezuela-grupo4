@@ -1,159 +1,107 @@
-# RutasVenezuela — Grupo 4
+# RutasVenezuela · Grupo 4
 
-Proyecto de **Sistemas de Bases de Datos (UCAB)**: plataforma de turismo patrimonial, movilidad y experiencias en Venezuela, implementada sobre **PostgreSQL 16** con aplicación web en **Next.js 15**.
+Plataforma de rutas turísticas y culturales de Venezuela. Proyecto de Sistemas de Bases de Datos (INFO-02012), UCAB, NRC 16375.
+Integrantes: Mauricio Añez, Luis Maduro y Carlota Redondo.
 
-## Estructura del repositorio
+Base de datos transaccional en PostgreSQL y aplicación web conectada a ella.
 
-```text
-RutasVenezuela-grupo4/
-├── docs/                           # Documentación de entregas (ER-E, relacional, guías)
-├── sql/
-│   ├── 00_ejecutar_todo.sql        # Índice del orden de ejecución de los scripts
-│   └── sql_archivos_completos/     # Scripts unificados del proyecto (01_drop a 10_pruebas)
-└── web/                            # Aplicación web (Next.js 15 + API + PostgreSQL)
-    ├── .env.example                # Plantilla de conexión a la base de datos
-    ├── public/app.html             # Interfaz web (SPA)
-    ├── scripts/                    # Scripts de carga y verificación de BD (db:setup, db:check)
-    └── src/                        # Endpoints API (/api/datos, /api/accion, /api/health)
+## Dónde queda cada cosa
+
+```
+docs/                          Documentos de las entregas
+  entrega1/                    Documento maestro e impresos 1 y 2 de la Entrega 1
+  entrega2/                    Guía del script SQL y reparto de tareas
+sql/
+  sql_archivos_completos/      VERSIÓN VIGENTE del SQL (se ejecuta esta)
+  00_ejecutar_todo.sql         Ejecuta en orden los archivos de sql_archivos_completos (psql)
+  rutasvenezuela_create.sql    Create original hecho a partir de las correcciones del ER
+  (resto de sql/)              Versiones anteriores por integrante, solo de referencia
+web/                           Aplicación web
 ```
 
----
+## Qué hace cada archivo
 
-## Requisitos previos
+### sql/sql_archivos_completos (vigente)
 
-- **PostgreSQL 16** (o superior) corriendo localmente.
-- **Node.js 20.6+** (necesario para `--env-file`) y **npm**.
-- *(Opcional)* `psql` si deseas ejecutar los scripts SQL manualmente desde terminal.
+| Archivo | Qué hace |
+|---|---|
+| `01_drop.sql` | Borra vistas, funciones, procedimientos y las 48 tablas para poder volver a ejecutar todo. |
+| `02_create.sql` | Crea las 48 tablas con sus claves primarias, alternas, foráneas y restricciones de dominio. |
+| `03_alter.sql` | Agrega valores por defecto y las restricciones explícitas de tabla (`exp_<tabla>_r_<n>`). |
+| `04_indices.sql` | Índices para acelerar las búsquedas de la aplicación. |
+| `05_integridad.sql` | Triggers, funciones y procedimientos que aplican las restricciones RR que no caben en un CHECK. |
+| `06_insert.sql` | Datos de prueba de todos los módulos. |
+| `07_consultas.sql` | Consultas de valor agregado C01–C07. |
+| `08_reportes.sql` | Reportes REP-01 a REP-07 (vistas y funciones). |
+| `09_seguridad.sql` | Roles, usuarios y privilegios por actor, y vistas públicas sin datos sensibles. |
+| `10_pruebas.sql` | Pruebas: casos que deben aceptarse y casos que deben rechazarse por cada restricción. |
 
----
+### sql (raíz, referencia)
 
-## 1. Instalar dependencias
+| Archivo | Qué es |
+|---|---|
+| `rutasvenezuela_create.sql` | Create completo basado en el modelo relacional corregido; `02_create.sql` + `03_alter.sql` salen de él. |
+| `01_create.sql`, `02_integridad_*`, `03_insert_*`, `04_consultas_*`, `05_reportes_*`, `06_seguridad.sql`, `07_pruebas_*` | Partes de cada integrante antes de unificarlas. |
+| `rutasvenezuela_carlotaredondo.sql`, `rv*_crb.sql` | Versión de Carlota de create, inserts, integridad, consultas, reportes y pruebas. |
 
-Desde la raíz del repositorio:
+### web
 
-```bash
+| Archivo | Qué hace |
+|---|---|
+| `public/app.html` | Interfaz completa (pantallas, tablas con búsqueda, orden y paginado). |
+| `src/app/api/datos/route.ts` | Devuelve al navegador los datos que muestra cada pantalla. |
+| `src/app/api/accion/route.ts` | Recibe las acciones de escritura (registrar, editar, canjear, etc.). |
+| `src/app/api/health/route.ts` | Comprueba que la base responde. |
+| `src/lib/db.ts` | Conexión a PostgreSQL (lee `DATABASE_URL`). |
+| `src/lib/datos.ts` | Consultas de lectura de la aplicación. |
+| `src/lib/acciones.ts` | Escrituras: SQL parametrizado y llamadas a los procedimientos `sp_*`. |
+| `src/lib/actor.ts` | Inicio de sesión y datos del usuario que entra. |
+| `scripts/db-setup.mjs` | Crea la base y carga el SQL. |
+| `scripts/db-check.mjs` | Prueba la conexión con la base. |
+| `.env.example` | Plantilla de la variable de conexión. |
+
+## Cómo ejecutarlo (Windows y Mac)
+
+Requisitos: PostgreSQL 16 o superior (con pgAdmin) y Node.js 20 o superior.
+
+### 1. Base de datos
+
+Con pgAdmin:
+1. Crear una base llamada `rutas_venezuela`.
+2. Abrir el Query Tool sobre esa base.
+3. Abrir y ejecutar (F5), en este orden, los archivos de `sql/sql_archivos_completos/`: `01_drop.sql` … `10_pruebas.sql`.
+
+Con psql (desde la carpeta `sql/sql_archivos_completos`):
+
+```
+psql -U postgres -d rutas_venezuela -f 01_drop.sql
+psql -U postgres -d rutas_venezuela -f 02_create.sql
+...
+psql -U postgres -d rutas_venezuela -f 10_pruebas.sql
+```
+
+### 2. Aplicación web
+
+```
 cd web
-npm ci
+npm install
 ```
 
-*(Si prefieres `npm install`, también funciona.)*
+Copiar `.env.example` como `.env.local` y poner la conexión real:
 
----
-
-## 2. Configurar la conexión a PostgreSQL
-
-Crea el archivo `web/.env.local` copiando `web/.env.example`:
-
-```bash
-cp .env.example .env.local
+```
+DATABASE_URL=postgresql://postgres:CONTRASEÑA@localhost:5432/rutas_venezuela
 ```
 
-Edita `web/.env.local` con las credenciales de tu servidor PostgreSQL local:
+Luego:
 
-```env
-DATABASE_URL=postgresql://postgres:TU_PASSWORD@localhost:5432/rutas_venezuela
+```
+npm run db:check     # comprueba la conexión
+npm run dev          # abre http://localhost:3000
 ```
 
-> **Notas:**
-> - El nombre de la base de datos debe estar en `snake_case` (por ejemplo, `rutas_venezuela`).
-> - Si tu usuario local de PostgreSQL no tiene contraseña, usa `postgresql://TU_USUARIO@localhost:5432/rutas_venezuela`.
-> - `.env.local` está ignorado por Git y no se sube al repositorio.
+## Estado conocido
 
----
-
-## 3. Crear y poblar la base de datos
-
-### Opción A — Automática con Node (recomendada)
-
-Desde la carpeta `web/`:
-
-```bash
-# Crea la base de datos (si no existe) y carga esquema, integridad, datos, consultas y reportes
-npm run db:setup
-```
-
-Opciones adicionales de `db:setup`:
-
-```bash
-# Incluir roles, cuentas y privilegios de 09_seguridad.sql
-npm run db:setup -- --con-seguridad
-
-# Incluir la batería de pruebas de 10_pruebas.sql
-npm run db:setup -- --con-pruebas
-
-# Ejecutar todo (seguridad + pruebas)
-npm run db:setup -- --con-seguridad --con-pruebas
-```
-
-> **Importante:** Cada ejecución de `db:setup` reinicia las tablas y recarga los datos de prueba desde cero.
-
-Para verificar que la base de datos responde:
-
-```bash
-npm run db:check
-```
-
-### Opción B — Manual con `psql`
-
-Crea la base de datos si aún no existe y ejecuta los scripts de `sql/sql_archivos_completos/` en orden:
-
-```bash
-createdb -U postgres rutas_venezuela
-
-cd sql/sql_archivos_completos
-psql -U postgres -d rutas_venezuela -v ON_ERROR_STOP=1 \
-  -f 01_drop.sql \
-  -f 02_create.sql \
-  -f 03_alter.sql \
-  -f 04_indices.sql \
-  -f 05_integridad.sql \
-  -f 06_insert.sql \
-  -f 07_consultas.sql \
-  -f 08_reportes.sql \
-  -f 09_seguridad.sql \
-  -f 10_pruebas.sql
-```
-
----
-
-## 4. Ejecutar la aplicación web
-
-Desde la carpeta `web/`:
-
-```bash
-npm run dev
-```
-
-Abre en el navegador:
-
-- **Aplicación principal:** `http://localhost:3000` (redirige a `/app.html`)
-- **Verificación de estado (API + BD):** `http://localhost:3000/api/health`
-
-### Cómo iniciar sesión en desarrollo
-
-La aplicación soporta los 4 roles del modelo: **Visitante**, **Guía**, **Comercio** y **Ente público**.
-
-- En la pantalla de inicio puedes elegir el rol y pulsar **"Entrar con la primera cuenta de prueba"** para acceder directo sin contraseña (modo desarrollo local).
-- También puedes registrar una nueva cuenta de **Visitante** en la pestaña **Crear cuenta** e iniciar sesión con tu documento y contraseña.
-
----
-
-## 5. Otros comandos útiles (desde `web/`)
-
-| Comando | Descripción |
-| :--- | :--- |
-| `npm run dev` | Inicia el servidor de desarrollo en el puerto `3000` |
-| `npm run build` | Compila la aplicación para producción |
-| `npm run start` | Inicia la versión compilada de producción |
-| `npm run typecheck` | Verifica los tipos de TypeScript (`tsc --noEmit`) |
-| `npm run lint` | Ejecuta ESLint sobre `web/src/` |
-| `npm run db:setup` | Crea/reinicia la BD y carga los scripts SQL |
-| `npm run db:check` | Comprueba la conexión a PostgreSQL (`SELECT 1`) |
-
----
-
-## Solución de problemas comunes
-
-- **`Autenticación fallida (28P01)`:** revisa el usuario y la contraseña en `DATABASE_URL` dentro de `web/.env.local`.
-- **`ECONNREFUSED`:** verifica que el servicio de PostgreSQL esté encendido y escuchando en el puerto configurado (por defecto `5432`).
-- **`Nombre de base no válido`:** el nombre al final de `DATABASE_URL` debe usar solo minúsculas, números y guiones bajos (`snake_case`).
+- `05_integridad.sql` se detiene en `sp_vencer_credenciales_expiradas` (un parámetro `OUT` con valor por defecto). Hasta corregirlo, ese procedimiento y su prueba fallan.
+- `00_ejecutar_todo.sql` y `npm run db:setup` buscan los archivos en `sql/`, pero están en `sql/sql_archivos_completos/`; por ahora conviene ejecutar los archivos en orden como se indica arriba.
+- `00_ejecutar_todo.sql` usa comandos de psql (`\ir`), por lo que no funciona en pgAdmin.
