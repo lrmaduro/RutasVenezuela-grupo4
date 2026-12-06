@@ -3,22 +3,35 @@
 --  07_consultas.sql · Vistas de las 7 consultas de valor agregado (vc01 a vc07)
 --  y vistas de lectura de la aplicación (va_*).
 --  Los parámetros de cada consulta son el WHERE que se aplica sobre la vista;
---  cada una trae un ejemplo de uso.
+--  cada una trae un ejemplo de uso. Si el parámetro es una posición libre (C03 y
+--  C05), el cálculo va en la consulta que ejecuta web/server.js sobre la vista.
 --  Las vistas no muestran contraseñas. Las que tienen datos de un actor
 --  (va_perfil_*, va_historial, va_credencial) las filtra el servidor con la
 --  sesión iniciada.
 -- =============================================================================
 
 -- RR-44: incidencias vigentes: activas cuya fecha límite (la prórroga o, si no
--- hay, la fecha estimada) no ha pasado. La usan vc06 y los reportes.
+-- hay, la fecha estimada) no ha pasado. La usan v_parada_via y los reportes.
 -- Autor: Mauricio
 CREATE VIEW v_incidencia_vigente AS
-SELECT numero_reporte, severidad, hito_estado, hito_municipio, hito_parroquia, hito_nombre,
+SELECT numero_reporte, severidad, fecha_hora_deteccion, hito_estado, hito_municipio, hito_parroquia, hito_nombre,
        via_estado, via_municipio, via_nombre
   FROM incidencia
  WHERE estado = 'activo'
    AND ((fecha_prorroga IS NULL AND fecha_estimada_resolucion >= CURRENT_DATE)   -- excepción: CURRENT_DATE para comparar con hoy
      OR fecha_prorroga >= CURRENT_DATE);   -- excepción: CURRENT_DATE para comparar con hoy
+
+-- Vías adyacentes a cada parada, su estado y sus incidencias vigentes. La usan
+-- vc06, vr07 y fn_parada_habilitada.
+-- Autor: Carlota
+CREATE VIEW v_parada_via AS
+SELECT a.codigo_terminal, a.via_estado, a.via_municipio, a.via_nombre, v.estado_habilitacion,
+       (SELECT COUNT(*) FROM v_incidencia_vigente i
+         WHERE i.via_estado = a.via_estado AND i.via_municipio = a.via_municipio
+           AND i.via_nombre = a.via_nombre) AS incidencias_vigentes
+  FROM adyacente_a a
+  JOIN via v
+    ON v.nombre_estado = a.via_estado AND v.nombre_municipio = a.via_municipio AND v.nombre = a.via_nombre;
 
 -- =============================================================================
 -- 1. CONSULTAS DE VALOR AGREGADO
@@ -71,7 +84,7 @@ SELECT c.nombre_categoria AS categoria, r.nombre_estado AS estado, r.nombre_muni
 -- Autor: Luis
 CREATE VIEW v_servicio_hito_ruta AS
 SELECT i.ruta_estado, i.ruta_municipio, i.ruta_nombre, i.hito_nombre, s.rif_comercio, s.nombre AS servicio,
-       s.tipologia, c.razon_social, c.hora_apertura, c.hora_cierre,
+       s.tipologia, c.razon_social, c.latitud, c.longitud, c.hora_apertura, c.hora_cierre,
        fn_distancia_km(c.latitud, c.longitud, h.latitud, h.longitud) AS distancia_km
   FROM incluye_hito i
   JOIN hito h
@@ -80,21 +93,37 @@ SELECT i.ruta_estado, i.ruta_municipio, i.ruta_nombre, i.hito_nombre, s.rif_come
  CROSS JOIN servicio s
   JOIN comercio c ON c.rif = s.rif_comercio;
 
--- C03 · RF-VA-03: servicios de una tipología cerca de los hitos de una ruta,
--- con el hito más cercano y el tiempo estimado de llegada a 30 km/h (2 min/km).
+-- C03 · RF-VA-03: servicios de una tipología a lo largo de una ruta. Muestra el
+-- hito de la ruta más cercano al servicio (distancia_km) y la distancia y el
+-- tiempo estimado de llegada desde el inicio de la ruta, que es su hito de orden 1.
 -- Uso: SELECT * FROM vc03_servicios_recorrido
---       WHERE ruta_nombre = 'Ruta Colonial de Coro' AND distancia_km <= 5;
+--       WHERE ruta_nombre = 'Ruta Colonial de Coro' AND tipologia = 'alojamiento' AND distancia_km <= 5;
+-- Desde la posición actual (latitud 11.40, longitud -69.67):
+--      SELECT servicio, comercio,
+--             fn_distancia_km(11.40, -69.67, latitud, longitud) AS distancia_km_desde_posicion,
+--             fn_minutos_traslado(fn_distancia_km(11.40, -69.67, latitud, longitud)) AS tiempo_estimado_min_desde_posicion
+--        FROM vc03_servicios_recorrido
+--       WHERE ruta_nombre = 'Ruta Colonial de Coro' AND tipologia = 'alojamiento'
+--       ORDER BY distancia_km_desde_posicion;
 -- Autor: Luis
 CREATE VIEW vc03_servicios_recorrido AS
 SELECT x.ruta_estado, x.ruta_municipio, x.ruta_nombre, x.tipologia, x.servicio, x.rif_comercio,
-       x.razon_social AS comercio, x.hora_apertura, x.hora_cierre, x.hito_nombre AS hito_mas_cercano,
-       x.distancia_km, x.distancia_km * 2 AS tiempo_estimado_min
+       x.razon_social AS comercio, x.latitud, x.longitud, x.hora_apertura, x.hora_cierre,
+       x.hito_nombre AS hito_mas_cercano, x.distancia_km, i.hito_nombre AS hito_inicio,
+       fn_distancia_km(h.latitud, h.longitud, x.latitud, x.longitud) AS distancia_km_desde_inicio,
+       fn_minutos_traslado(fn_distancia_km(h.latitud, h.longitud, x.latitud, x.longitud)) AS tiempo_estimado_min_desde_inicio
   FROM v_servicio_hito_ruta x
+  LEFT JOIN incluye_hito i
+    ON i.ruta_estado = x.ruta_estado AND i.ruta_municipio = x.ruta_municipio AND i.ruta_nombre = x.ruta_nombre
+   AND i.orden = 1
+  LEFT JOIN hito h
+    ON h.nombre_estado = i.hito_estado AND h.nombre_municipio = i.hito_municipio
+   AND h.nombre_parroquia = i.hito_parroquia AND h.nombre = i.hito_nombre
  WHERE x.distancia_km <= ALL (SELECT y.distancia_km FROM v_servicio_hito_ruta y
                                WHERE y.ruta_estado = x.ruta_estado AND y.ruta_municipio = x.ruta_municipio
                                  AND y.ruta_nombre = x.ruta_nombre AND y.rif_comercio = x.rif_comercio
                                  AND y.servicio = x.servicio)
- ORDER BY x.ruta_nombre, x.distancia_km;
+ ORDER BY x.ruta_nombre, distancia_km_desde_inicio;
 
 -- C04 · RF-VA-04: calificación y seguridad promedio de cada ruta evaluada.
 -- Uso: SELECT * FROM vc04_promedio_ruta WHERE ruta_nombre = 'Ruta Colonial de Coro';
@@ -118,45 +147,56 @@ SELECT e.ruta_estado, e.ruta_municipio, e.ruta_nombre, e.codigo_resena, e.fecha_
     ON p.ruta_estado = e.ruta_estado AND p.ruta_municipio = e.ruta_municipio AND p.ruta_nombre = e.ruta_nombre
  ORDER BY e.fecha_emision DESC, e.codigo_resena;
 
--- C05 · RF-VA-05: realidad aumentada. Anclajes cercanos a un hito de origen (la
--- posición del dispositivo), con sus hipervínculos, la distancia en metros y si
--- el dispositivo está dentro del radio de activación.
--- Uso: SELECT * FROM vc05_anclajes_cercanos
---       WHERE origen_hito = 'Plaza Bolívar de Caracas' AND distancia_m <= 1000;
+-- C05 · RF-VA-05: realidad aumentada. Una fila por anclaje e hipervínculo, con los
+-- datos que necesita la cámara. El origen es una posición libre (latitud, longitud
+-- y elevación): la distancia se calcula en la consulta, no en la vista.
+-- Uso (origen 10.5061, -66.9146, elevación 900 m, hasta 1000 m de distancia):
+--      SELECT id_recurso_3d, hito, hipervinculo,
+--             fn_distancia_km(10.5061, -66.9146, latitud, longitud) * 1000 AS distancia_m,
+--             900 - altitud_suelo AS diferencia_elevacion_m,
+--             fn_distancia_km(10.5061, -66.9146, latitud, longitud) * 1000 <= radio_activacion AS dentro_radio
+--        FROM vc05_anclajes
+--       WHERE fn_distancia_km(10.5061, -66.9146, latitud, longitud) * 1000 <= 1000
+--       ORDER BY distancia_m;
 -- Autor: Mauricio
-CREATE VIEW vc05_anclajes_cercanos AS
-SELECT o.nombre_estado AS origen_estado, o.nombre_municipio AS origen_municipio,
-       o.nombre_parroquia AS origen_parroquia, o.nombre AS origen_hito,
-       a.id_recurso_3d, a.hito_nombre, l.hipervinculo,
-       fn_distancia_km(o.latitud, o.longitud, a.latitud, a.longitud) * 1000 AS distancia_m,
-       o.elevacion - a.altitud_suelo AS diferencia_elevacion_m,
-       fn_distancia_km(o.latitud, o.longitud, a.latitud, a.longitud) * 1000 <= a.radio_activacion AS dentro_radio
-  FROM hito o
- CROSS JOIN anclaje a
+CREATE VIEW vc05_anclajes AS
+SELECT a.id_recurso_3d, a.hito_estado AS estado, a.hito_municipio AS municipio, a.hito_parroquia AS parroquia,
+       a.hito_nombre AS hito, a.latitud, a.longitud, a.altitud_suelo, a.azimut, a.inclinacion, a.rotacion,
+       a.radio_activacion, a.escala, l.hipervinculo
+  FROM anclaje a
   LEFT JOIN anclaje_hipervinculo l ON l.id_recurso_3d = a.id_recurso_3d
- ORDER BY distancia_m;
+ ORDER BY a.id_recurso_3d, l.hipervinculo;
 
--- C06 · RF-VA-06: paradas a lo largo de una ruta cuya vía compartida con la ruta
--- está habilitada y sin incidencias vigentes (RR-14, RR-15 y RR-44).
+-- Apoyo de C06: vías que comparten una parada y una ruta.
+-- Autor: Carlota
+CREATE VIEW v_via_compartida AS
+SELECT t.ruta_estado, t.ruta_municipio, t.ruta_nombre, v.codigo_terminal, v.via_nombre,
+       v.estado_habilitacion, v.incidencias_vigentes
+  FROM v_parada_via v
+  JOIN transcurrido t
+    ON t.via_estado = v.via_estado AND t.via_municipio = v.via_municipio AND t.via_nombre = v.via_nombre;
+
+-- C06 · RF-VA-06: todas las paradas de una ruta y la verificación de la vía que
+-- comparten con ella (RR-14, RR-15 y RR-44). Está habilitada para transbordo si la
+-- parada está activa y esa vía está habilitada y sin incidencias vigentes. Si
+-- comparten varias vías sale una fila por vía; si no comparten ninguna, la vía
+-- sale NULL y la parada no está habilitada.
 -- Uso: SELECT * FROM vc06_paradas_ruta WHERE ruta_nombre = 'Ruta Colonial de Coro';
 -- Autor: Carlota
 CREATE VIEW vc06_paradas_ruta AS
 SELECT i.ruta_estado, i.ruta_municipio, i.ruta_nombre, i.orden, p.codigo_terminal, p.nombre AS parada,
        p.nombre_modalidad, p.estado_operativo, p.hora_apertura, p.hora_cierre, p.tarifa_basica,
-       p.adecuacion_discapacidad, v.nombre AS via_compartida
+       p.adecuacion_discapacidad, p.estado_operativo = 'activa' AS parada_activa, w.via_nombre AS via_compartida,
+       (w.via_nombre IS NOT NULL AND w.estado_habilitacion = 'habilitada') AS via_habilitada,
+       w.incidencias_vigentes,
+       (p.estado_operativo = 'activa' AND w.via_nombre IS NOT NULL AND w.estado_habilitacion = 'habilitada'
+        AND w.incidencias_vigentes = 0) AS habilitada_transbordo
   FROM incluye_parada i
   JOIN parada p ON p.codigo_terminal = i.codigo_terminal
-  JOIN adyacente_a a ON a.codigo_terminal = p.codigo_terminal
-  JOIN transcurrido t
-    ON t.ruta_estado = i.ruta_estado AND t.ruta_municipio = i.ruta_municipio AND t.ruta_nombre = i.ruta_nombre
-   AND t.via_estado = a.via_estado AND t.via_municipio = a.via_municipio AND t.via_nombre = a.via_nombre
-  JOIN via v
-    ON v.nombre_estado = a.via_estado AND v.nombre_municipio = a.via_municipio AND v.nombre = a.via_nombre
- WHERE v.estado_habilitacion = 'habilitada'
-   AND NOT EXISTS (SELECT 1 FROM v_incidencia_vigente n
-                    WHERE n.via_estado = v.nombre_estado AND n.via_municipio = v.nombre_municipio
-                      AND n.via_nombre = v.nombre)
- ORDER BY i.ruta_nombre, i.orden;
+  LEFT JOIN v_via_compartida w
+    ON w.ruta_estado = i.ruta_estado AND w.ruta_municipio = i.ruta_municipio AND w.ruta_nombre = i.ruta_nombre
+   AND w.codigo_terminal = i.codigo_terminal
+ ORDER BY i.ruta_nombre, i.orden, w.via_nombre;
 
 -- C07 · RF-VA-07: datos de una credencial por su código y si se puede canjear.
 -- Uso: SELECT * FROM vc07_credencial WHERE codigo_verificacion = 'CRD-2026-0004';
@@ -217,7 +257,7 @@ SELECT i.nombre,
  ORDER BY i.nombre;
 
 -- -----------------------------------------------------------------------------
--- 2.2 Patrimonio y realidad aumentada
+-- 2.2 Patrimonio (los anclajes de realidad aumentada se leen con vc05_anclajes)
 -- -----------------------------------------------------------------------------
 -- Autor: Mauricio
 CREATE VIEW va_hito_evento AS
@@ -236,14 +276,6 @@ SELECT c.hito_estado, c.hito_municipio, c.hito_parroquia, c.hito_nombre, p.nombr
     ON h.nombre_estado = c.hito_estado AND h.nombre_municipio = c.hito_municipio
    AND h.nombre_parroquia = c.hito_parroquia AND h.nombre = c.hito_nombre
  ORDER BY distancia_m;
-
--- Autor: Mauricio
-CREATE VIEW va_anclaje AS
-SELECT a.id_recurso_3d, a.hito_nombre, a.latitud, a.longitud, a.altitud_suelo, a.azimut, a.inclinacion,
-       a.rotacion, a.radio_activacion, a.escala, l.hipervinculo
-  FROM anclaje a
-  LEFT JOIN anclaje_hipervinculo l ON l.id_recurso_3d = a.id_recurso_3d
- ORDER BY a.id_recurso_3d, l.hipervinculo;
 
 -- -----------------------------------------------------------------------------
 -- 2.3 Red de movilidad

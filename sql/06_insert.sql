@@ -1354,6 +1354,7 @@ INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado,
 INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Mérida', 'Libertador', 'Fin de semana en Mérida', 'Mérida', 'Libertador', 'Sagrario', 'Catedral de Mérida', 1);
 INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Mérida', 'Libertador', 'Fin de semana en Mérida', 'Mérida', 'Libertador', 'Milla', 'Teleférico de Mérida (Estación Barinitas)', 2);
 INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden) VALUES ('Mérida', 'Libertador', 'Fin de semana en Mérida', 'TLF-MER-02', 3);
+INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden) VALUES ('Mérida', 'Libertador', 'Fin de semana en Mérida', 'TLF-MER-03', 4);
 
 INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial', 'Nueva Esparta', 'Arismendi', 'La Asunción', 'Castillo de Santa Rosa de la Eminencia', 1);
 INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial', 'Nueva Esparta', 'Arismendi', 'La Asunción', 'Catedral de La Asunción', 2);
@@ -1470,6 +1471,7 @@ INSERT INTO experiencia (titulo, fecha_activacion, descripcion, precio_total, cu
     ('Mérida Colonial y Cumbres', '2026-11-01', 'Ciudad colonial, teleférico y parque con baquiano.', 4200.0, 12, 15.0, '2027-04-30', 'MERCUM15', 'J-30678943-2', 'RNT-2411', 'LG-9011', 'Mérida', 'Libertador', 'Mérida Colonial y Teleférico'),
     ('Páramo y Laguna de Mucubají', '2026-12-01', 'Jornada de alta montaña en el páramo merideño.', 3600.0, 10, 0.0, '2027-05-31', NULL, 'J-30678943-2', 'RNT-2411', 'LG-9011', 'Mérida', 'Rangel', 'Ruta de los Páramos Merideños'),
     ('Coro Patrimonio de la Humanidad', '2026-11-08', 'Casco colonial y dunas con alojamiento incluido.', 3900.0, 18, 12.5, '2027-03-15', 'COROPH12', 'J-30456721-0', 'RNT-2520', 'LG-9020', 'Falcón', 'Miranda', 'Ruta Colonial de Coro'),
+    ('Semana Santa Colonial en Coro', '2027-03-01', 'Templos y casas coloniales de Coro durante la Semana Santa.', 4100.0, 18, 10.0, '2027-04-04', 'COROSS10', 'J-30456721-0', 'RNT-2520', 'LG-9020', 'Falcón', 'Miranda', 'Ruta Colonial de Coro'),
     ('Ciudad Bolívar, Cuna del Congreso', '2026-11-20', 'Historia de la Angostura de Bolívar.', 1500.0, 25, 8.0, '2027-02-15', 'CBOL0820', 'J-31345610-9', 'RNT-2630', 'LG-9030', 'Bolívar', 'Heres', 'Ruta Histórica de Ciudad Bolívar'),
     ('Castillos y Cacao de Cumaná', '2026-11-25', 'Fortalezas coloniales y degustación de cacao.', 2700.0, 16, 0.0, '2027-03-20', NULL, 'J-30789054-3', 'RNT-2740', 'LG-9040', 'Sucre', 'Sucre', 'Ruta de los Castillos de Cumaná'),
     ('Maracaibo Histórica y Zuliana', '2026-12-02', 'Centro histórico y cena zuliana.', 2200.0, 20, 7.5, '2027-04-10', 'MCBHZ075', 'J-31123498-7', 'RNT-2850', 'LG-9050', 'Zulia', 'Maracaibo', 'Ruta Maracucha Histórica'),
@@ -1493,8 +1495,11 @@ INSERT INTO incluye (exp_titulo, exp_fecha_activacion, hito_estado, hito_municip
     ('Mérida Colonial y Cumbres', '2026-11-01', 'Mérida', 'Libertador', 'Milla', 'Teleférico de Mérida (Estación Barinitas)'),
     ('Páramo y Laguna de Mucubají', '2026-12-01', 'Mérida', 'Rangel', 'Apartaderos', 'Laguna de Mucubají'),
     ('Coro Patrimonio de la Humanidad', '2026-11-08', 'Falcón', 'Miranda', 'Santa Ana', 'Catedral de Coro'),
+    ('Semana Santa Colonial en Coro', '2027-03-01', 'Falcón', 'Miranda', 'Santa Ana', 'Catedral de Coro'),
     ('Coro Patrimonio de la Humanidad', '2026-11-08', 'Falcón', 'Miranda', 'Santa Ana', 'Casa de las Ventanas de Hierro'),
+    ('Semana Santa Colonial en Coro', '2027-03-01', 'Falcón', 'Miranda', 'Santa Ana', 'Casa de las Ventanas de Hierro'),
     ('Coro Patrimonio de la Humanidad', '2026-11-08', 'Falcón', 'Miranda', 'San Antonio', 'Parque Nacional Los Médanos de Coro'),
+    ('Semana Santa Colonial en Coro', '2027-03-01', 'Falcón', 'Miranda', 'San Antonio', 'Parque Nacional Los Médanos de Coro'),
     ('Ciudad Bolívar, Cuna del Congreso', '2026-11-20', 'Bolívar', 'Heres', 'Catedral', 'Casa del Congreso de Angostura'),
     ('Ciudad Bolívar, Cuna del Congreso', '2026-11-20', 'Bolívar', 'Heres', 'Catedral', 'Paseo Orinoco'),
     ('Castillos y Cacao de Cumaná', '2026-11-25', 'Sucre', 'Sucre', 'Altagracia', 'Castillo de San Antonio de la Eminencia'),
@@ -1519,6 +1524,7 @@ INSERT INTO integra (exp_titulo, exp_fecha_activacion, rif_comercio, nombre_serv
     ('Mérida Colonial y Cumbres', '2026-11-01', 'J-30567832-1', 'Menú andino'),
     ('Páramo y Laguna de Mucubají', '2026-12-01', 'J-30678943-2', 'Equipo de montaña'),
     ('Coro Patrimonio de la Humanidad', '2026-11-08', 'J-30456721-0', 'Traslado a Los Médanos'),
+    ('Semana Santa Colonial en Coro', '2027-03-01', 'J-30456721-0', 'Traslado a Los Médanos'),
     ('Castillos y Cacao de Cumaná', '2026-11-25', 'J-30789054-3', 'Degustación de cacao'),
     ('Maracaibo Histórica y Zuliana', '2026-12-02', 'J-31123498-7', 'Menú zuliano'),
     ('Barquisimeto Devota con Sabor Larense', '2026-11-10', 'J-31567832-1', 'Menú larense'),

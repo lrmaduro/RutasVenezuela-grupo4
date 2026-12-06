@@ -124,23 +124,34 @@ GRANT EXECUTE ON ALL ROUTINES IN SCHEMA public TO rol_administrador;   -- excepc
 -- 5. Lectura: vistas públicas para todos los actores y la aplicación
 -- -----------------------------------------------------------------------------
 GRANT SELECT
-   ON va_territorio, va_categoria, va_modalidad, va_idioma, va_hito_evento, va_hito_parada, va_anclaje,
+   ON va_territorio, va_categoria, va_modalidad, va_idioma, va_hito_evento, va_hito_parada,
       va_parada, va_via, va_via_modalidad, va_via_tridimensionalidad, va_ruta, va_ruta_hito, va_ruta_parada,
       va_ruta_via, va_ruta_modalidad, va_ruta_guia, va_guia, va_guia_idioma, va_guia_especialidad, va_comercio,
       va_servicio, va_experiencia, va_experiencia_hito, va_experiencia_servicio, va_incidencia, va_evaluacion,
       vc01_ficha_hito, vc01_horario_hito, vc02_rutas_categoria, vc03_servicios_recorrido, vc04_promedio_ruta,
-      vc04_valoraciones_ruta, vc05_anclajes_cercanos, vc06_paradas_ruta, vc07_experiencias_vigentes
+      vc04_valoraciones_ruta, vc05_anclajes, vc06_paradas_ruta, vc07_experiencias_vigentes
    TO rol_administrador, rol_institucion, rol_comercio, rol_guia, rol_visitante, rol_app;
 
--- vc03, vc05 y va_hito_parada calculan distancias con esta función, y PostgreSQL
--- la ejecuta con los permisos de quien consulta la vista.
-GRANT EXECUTE ON FUNCTION fn_distancia_km TO rol_institucion, rol_comercio, rol_guia, rol_visitante, rol_app;
+-- vc03, va_hito_parada y las consultas desde una posición calculan distancias y
+-- tiempos con estas funciones, y PostgreSQL las ejecuta con los permisos de quien
+-- consulta.
+GRANT EXECUTE ON FUNCTION fn_distancia_km, fn_minutos_traslado
+   TO rol_institucion, rol_comercio, rol_guia, rol_visitante, rol_app;
 
 -- Reportes: la institución, el rol de reportes y la aplicación.
 GRANT SELECT
    ON vr01_afluencia, vr02_conservacion_hitos, vr03_demanda_servicios, vr04_incidencias,
       vr05_desempeno_rutas, vr06_experiencias, vr07_disponibilidad_paradas
    TO rol_administrador, rol_institucion, rol_reportes, rol_app;
+
+-- Funciones que usan las vistas y las consultas «Uso» de los reportes. La cuenta de
+-- reportes lee además las paradas de cada ruta, que son un parámetro de vr07.
+GRANT EXECUTE
+   ON FUNCTION fn_dia_semana, fn_dia_mayor_afluencia, fn_categorias_hito, fn_eventos_afectados, fn_rutas_hito,
+      fn_rutas_servicio, fn_dias_abiertos, fn_vigencia, fn_hitos_experiencia, fn_servicios_experiencia,
+      fn_parada_habilitada
+   TO rol_institucion, rol_reportes, rol_app;
+GRANT SELECT ON va_ruta_parada TO rol_reportes;
 
 -- Validación de credenciales: quienes las canjean y la aplicación.
 GRANT SELECT ON vc07_credencial TO rol_administrador, rol_comercio, rol_guia, rol_app;

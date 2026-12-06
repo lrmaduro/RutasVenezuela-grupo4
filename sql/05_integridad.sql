@@ -1944,3 +1944,205 @@ EXCEPTION
         RAISE NOTICE 'sp_registrar_evaluacion falló: %', SQLERRM;
         RAISE;
 END $$;
+
+-- =============================================================================
+-- 9. APOYO DE CONSULTAS Y REPORTES
+--    Las funciones que leen tablas son SECURITY DEFINER: las llaman las vistas de
+--    07 y 08, y quien consulta una vista no tiene permisos sobre las tablas.
+-- =============================================================================
+
+-- RF-VA-03: minutos de traslado para una distancia en km. Supuesto: velocidad
+-- media de 30 km/h (2 minutos por km). Es el único lugar donde está ese valor.
+-- Autor: Luis
+CREATE OR REPLACE FUNCTION fn_minutos_traslado(p_km NUMERIC)
+RETURNS NUMERIC LANGUAGE plpgsql AS $$
+DECLARE
+    v_velocidad_kmh NUMERIC := 30;
+BEGIN
+    RETURN p_km * 60 / v_velocidad_kmh;
+END $$;
+
+-- RF-VA-06 y RF-REP-07: una parada está habilitada para transbordo si está activa
+-- y tiene al menos una vía adyacente habilitada y sin incidencias vigentes (RR-14,
+-- RR-15 y RR-44). v_parada_via se crea en 07_consultas.sql.
+-- Autor: Carlota
+CREATE OR REPLACE FUNCTION fn_parada_habilitada(p_codigo VARCHAR)
+RETURNS BOOLEAN LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    RETURN EXISTS (SELECT 1 FROM parada p
+                     JOIN v_parada_via v ON v.codigo_terminal = p.codigo_terminal
+                    WHERE p.codigo_terminal = p_codigo AND p.estado_operativo = 'activa'
+                      AND v.estado_habilitacion = 'habilitada' AND v.incidencias_vigentes = 0);
+END $$;
+
+-- Agrega un texto al final de una lista separada por punto y coma.
+-- Autor: Mauricio
+CREATE OR REPLACE FUNCTION fn_agregar_a_lista(p_lista VARCHAR, p_texto VARCHAR)
+RETURNS VARCHAR LANGUAGE plpgsql AS $$
+BEGIN
+    IF p_lista IS NULL THEN RETURN p_texto; END IF;
+    RETURN p_lista || '; ' || p_texto;
+END $$;
+
+-- RF-REP-01 y RF-REP-02: categorías de un hito.
+-- Autor: Mauricio
+CREATE OR REPLACE FUNCTION fn_categorias_hito(p_estado VARCHAR, p_municipio VARCHAR, p_parroquia VARCHAR, p_hito VARCHAR)
+RETURNS VARCHAR LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_fila  RECORD;
+    v_lista VARCHAR;
+BEGIN
+    FOR v_fila IN SELECT nombre_categoria AS texto FROM clasificado_en
+                   WHERE hito_estado = p_estado AND hito_municipio = p_municipio
+                     AND hito_parroquia = p_parroquia AND hito_nombre = p_hito
+                   ORDER BY nombre_categoria LOOP
+        v_lista := fn_agregar_a_lista(v_lista, v_fila.texto);
+    END LOOP;
+    RETURN v_lista;
+END $$;
+
+-- RF-REP-02: eventos del hito que no han terminado y que están afectados porque el
+-- hito tiene una incidencia vigente o no está disponible.
+-- Autor: Mauricio
+CREATE OR REPLACE FUNCTION fn_eventos_afectados(p_estado VARCHAR, p_municipio VARCHAR, p_parroquia VARCHAR, p_hito VARCHAR)
+RETURNS VARCHAR LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_fila  RECORD;
+    v_lista VARCHAR;
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM hito
+                    WHERE nombre_estado = p_estado AND nombre_municipio = p_municipio
+                      AND nombre_parroquia = p_parroquia AND nombre = p_hito
+                      AND estado_operativo <> 'disponible')
+       AND NOT EXISTS (SELECT 1 FROM v_incidencia_vigente
+                        WHERE hito_estado = p_estado AND hito_municipio = p_municipio
+                          AND hito_parroquia = p_parroquia AND hito_nombre = p_hito) THEN
+        RETURN NULL;
+    END IF;
+    FOR v_fila IN SELECT e.nombre AS texto
+                    FROM programa p
+                    JOIN evento e ON e.nombre = p.nombre_evento
+                   WHERE p.hito_estado = p_estado AND p.hito_municipio = p_municipio
+                     AND p.hito_parroquia = p_parroquia AND p.hito_nombre = p_hito
+                     AND e.fecha_fin >= CURRENT_DATE   -- excepción: CURRENT_DATE para comparar con hoy
+                   ORDER BY e.fecha_inicio, e.nombre LOOP
+        v_lista := fn_agregar_a_lista(v_lista, v_fila.texto);
+    END LOOP;
+    RETURN v_lista;
+END $$;
+
+-- RF-REP-03: rutas que incluyen un hito.
+-- Autor: Luis
+CREATE OR REPLACE FUNCTION fn_rutas_hito(p_estado VARCHAR, p_municipio VARCHAR, p_parroquia VARCHAR, p_hito VARCHAR)
+RETURNS VARCHAR LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_fila  RECORD;
+    v_lista VARCHAR;
+BEGIN
+    FOR v_fila IN SELECT ruta_nombre || ' (' || ruta_municipio || ', ' || ruta_estado || ')' AS texto
+                    FROM incluye_hito
+                   WHERE hito_estado = p_estado AND hito_municipio = p_municipio
+                     AND hito_parroquia = p_parroquia AND hito_nombre = p_hito
+                   ORDER BY ruta_nombre, ruta_estado, ruta_municipio LOOP
+        v_lista := fn_agregar_a_lista(v_lista, v_fila.texto);
+    END LOOP;
+    RETURN v_lista;
+END $$;
+
+-- RF-REP-03: rutas de las experiencias que integran un servicio.
+-- Autor: Luis
+CREATE OR REPLACE FUNCTION fn_rutas_servicio(p_rif VARCHAR, p_servicio VARCHAR)
+RETURNS VARCHAR LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_fila  RECORD;
+    v_lista VARCHAR;
+BEGIN
+    FOR v_fila IN SELECT DISTINCT e.ruta_nombre || ' (' || e.ruta_municipio || ', ' || e.ruta_estado || ')' AS texto
+                    FROM integra i
+                    JOIN experiencia e ON e.titulo = i.exp_titulo AND e.fecha_activacion = i.exp_fecha_activacion
+                   WHERE i.rif_comercio = p_rif AND i.nombre_servicio = p_servicio
+                   ORDER BY texto LOOP
+        v_lista := fn_agregar_a_lista(v_lista, v_fila.texto);
+    END LOOP;
+    RETURN v_lista;
+END $$;
+
+-- RF-REP-06: hitos incluidos en una experiencia.
+-- Autor: Luis
+CREATE OR REPLACE FUNCTION fn_hitos_experiencia(p_titulo VARCHAR, p_activacion DATE)
+RETURNS VARCHAR LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_fila  RECORD;
+    v_lista VARCHAR;
+BEGIN
+    FOR v_fila IN SELECT hito_nombre AS texto FROM incluye
+                   WHERE exp_titulo = p_titulo AND exp_fecha_activacion = p_activacion
+                   ORDER BY hito_nombre LOOP
+        v_lista := fn_agregar_a_lista(v_lista, v_fila.texto);
+    END LOOP;
+    RETURN v_lista;
+END $$;
+
+-- RF-REP-06: servicios integrados en una experiencia.
+-- Autor: Luis
+CREATE OR REPLACE FUNCTION fn_servicios_experiencia(p_titulo VARCHAR, p_activacion DATE)
+RETURNS VARCHAR LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_fila  RECORD;
+    v_lista VARCHAR;
+BEGIN
+    FOR v_fila IN SELECT nombre_servicio AS texto FROM integra
+                   WHERE exp_titulo = p_titulo AND exp_fecha_activacion = p_activacion
+                   ORDER BY nombre_servicio LOOP
+        v_lista := fn_agregar_a_lista(v_lista, v_fila.texto);
+    END LOOP;
+    RETURN v_lista;
+END $$;
+
+-- RF-REP-06: vigencia de una experiencia en la fecha de hoy.
+-- Autor: Luis
+CREATE OR REPLACE FUNCTION fn_vigencia(p_activacion DATE, p_vencimiento DATE)
+RETURNS VARCHAR LANGUAGE plpgsql AS $$
+BEGIN
+    IF p_activacion > CURRENT_DATE THEN RETURN 'por activar';   -- excepción: CURRENT_DATE para comparar con hoy
+    ELSIF p_vencimiento < CURRENT_DATE THEN RETURN 'vencida';   -- excepción: CURRENT_DATE para comparar con hoy
+    END IF;
+    RETURN 'vigente';
+END $$;
+
+-- RF-REP-04: días que lleva abierta una incidencia, desde la detección hasta hoy.
+-- Las resueltas devuelven NULL: el modelo no guarda la fecha de cierre.
+-- Autor: Mauricio
+CREATE OR REPLACE FUNCTION fn_dias_abiertos(p_deteccion TIMESTAMP, p_estado VARCHAR)
+RETURNS INTEGER LANGUAGE plpgsql AS $$
+BEGIN
+    IF p_estado = 'resuelto' THEN RETURN NULL; END IF;
+    RETURN CURRENT_DATE - CAST(p_deteccion AS DATE);   -- excepción: CURRENT_DATE y CAST a DATE para restar días
+END $$;
+
+-- RF-REP-01: día de la semana con más visitas de un hito o de una ruta entre dos
+-- fechas (NULL = sin límite). Si hay empate, los devuelve todos. vr01_afluencia se
+-- crea en 08_reportes.sql.
+-- Autor: Carlota
+CREATE OR REPLACE FUNCTION fn_dia_mayor_afluencia(p_tipo VARCHAR, p_estado VARCHAR, p_municipio VARCHAR,
+    p_parroquia VARCHAR, p_nombre VARCHAR, p_desde DATE, p_hasta DATE)
+RETURNS VARCHAR LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_fila  RECORD;
+    v_mayor INTEGER := 0;
+    v_lista VARCHAR;
+BEGIN
+    FOR v_fila IN SELECT dia_semana, COUNT(*) AS visitas
+                    FROM vr01_afluencia
+                   WHERE tipo = p_tipo AND estado = p_estado AND municipio = p_municipio AND nombre = p_nombre
+                     AND (parroquia = p_parroquia OR p_parroquia IS NULL)
+                     AND (fecha >= p_desde OR p_desde IS NULL) AND (fecha <= p_hasta OR p_hasta IS NULL)
+                   GROUP BY dia_semana
+                   ORDER BY visitas DESC, dia_semana LOOP
+        IF v_fila.visitas >= v_mayor THEN
+            v_mayor := v_fila.visitas;
+            v_lista := fn_agregar_a_lista(v_lista, v_fila.dia_semana);
+        END IF;
+    END LOOP;
+    RETURN v_lista;
+END $$;

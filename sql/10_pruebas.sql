@@ -447,7 +447,14 @@ ROLLBACK;
 BEGIN;
 CALL sp_reportar_incidencia('ente', 'G-20000505-4', NULL, '2026-12-05 10:00', '2028-01-15', 'Prueba', 'bajo',
                             NULL, NULL, NULL, NULL, 'Falcón', 'Miranda', 'Av. Los Médanos', 11.415, -69.68, 11.418, -69.676);
-SELECT incidencias_activas FROM vr07_disponibilidad_paradas WHERE codigo_terminal = 'BUS-COR-01';
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM vr07_disponibilidad_paradas
+                    WHERE codigo_terminal = 'BUS-COR-01' AND via = 'Av. Los Médanos'
+                      AND incidencias_activas = 1 AND NOT habilitada_transbordo) THEN
+        RAISE EXCEPTION 'REP-07 no refleja la incidencia de la vía';
+    END IF;
+END $$;
 ROLLBACK;
 
 -- =============================================================================
@@ -508,7 +515,10 @@ SELECT * FROM vc02_rutas_categoria WHERE categoria = 'histórico' AND estado = '
 SELECT * FROM vc03_servicios_recorrido WHERE ruta_nombre = 'Ruta Colonial de Coro' AND distancia_km <= 5;
 SELECT * FROM vc04_promedio_ruta;
 SELECT * FROM vc04_valoraciones_ruta WHERE ruta_nombre = 'Ruta Colonial de Coro';
-SELECT * FROM vc05_anclajes_cercanos WHERE origen_hito = 'Plaza Bolívar de Caracas' AND distancia_m <= 1000;
+SELECT id_recurso_3d, hito, fn_distancia_km(10.5061, -66.9146, latitud, longitud) * 1000 AS distancia_m
+  FROM vc05_anclajes
+ WHERE fn_distancia_km(10.5061, -66.9146, latitud, longitud) * 1000 <= 1000
+ ORDER BY distancia_m;
 SELECT * FROM vc06_paradas_ruta WHERE ruta_nombre = 'Ruta Colonial de Coro';
 SELECT * FROM vc07_credencial WHERE codigo_verificacion = 'CRD-2026-0004';
 SELECT * FROM vc07_experiencias_vigentes;
@@ -523,6 +533,266 @@ SELECT * FROM vr04_incidencias;
 SELECT * FROM vr05_desempeno_rutas;
 SELECT * FROM vr06_experiencias;
 SELECT * FROM vr07_disponibilidad_paradas;
+ROLLBACK;
+
+-- Las pruebas siguientes comparan cada vista con un cálculo hecho sobre las tablas.
+
+-- debe funcionar: C03 mide desde el hito de orden 1 a 30 km/h · Autor: Luis
+BEGIN;
+DO $$
+BEGIN
+    IF fn_minutos_traslado(15) <> 30 THEN
+        RAISE EXCEPTION '15 km a 30 km/h son 30 minutos';
+    END IF;
+    IF (SELECT COUNT(*) FROM vc03_servicios_recorrido) <> (SELECT COUNT(*) FROM ruta) * (SELECT COUNT(*) FROM servicio) THEN
+        RAISE EXCEPTION 'C03 no tiene una fila por ruta y servicio';
+    END IF;
+    IF EXISTS (SELECT 1 FROM vc03_servicios_recorrido v
+                 JOIN comercio c ON c.rif = v.rif_comercio
+                 JOIN hito h ON h.nombre = 'Catedral de Coro' AND h.nombre_estado = 'Falcón'
+                WHERE v.ruta_nombre = 'Ruta Colonial de Coro' AND v.hito_inicio = 'Catedral de Coro'
+                  AND v.tiempo_estimado_min_desde_inicio <> fn_distancia_km(h.latitud, h.longitud, c.latitud, c.longitud) * 2)
+       OR NOT EXISTS (SELECT 1 FROM vc03_servicios_recorrido
+                       WHERE ruta_nombre = 'Ruta Colonial de Coro' AND hito_inicio = 'Catedral de Coro') THEN
+        RAISE EXCEPTION 'C03 no calcula bien el tiempo desde el inicio';
+    END IF;
+END $$;
+ROLLBACK;
+
+-- debe funcionar: C05 devuelve todos los anclajes, y con dentro_radio el que está a 0 m del origen · Autor: Mauricio
+BEGIN;
+DO $$
+DECLARE
+    v_lat NUMERIC;
+    v_lon NUMERIC;
+BEGIN
+    SELECT latitud, longitud INTO v_lat, v_lon FROM anclaje WHERE id_recurso_3d = 'RA-CCS-PLZ-001';
+    IF (SELECT COUNT(DISTINCT id_recurso_3d) FROM vc05_anclajes) <> (SELECT COUNT(*) FROM anclaje) THEN
+        RAISE EXCEPTION 'C05 no tiene todos los anclajes';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM vc05_anclajes
+                    WHERE id_recurso_3d = 'RA-CCS-PLZ-001' AND fn_distancia_km(v_lat, v_lon, latitud, longitud) = 0
+                      AND fn_distancia_km(v_lat, v_lon, latitud, longitud) * 1000 <= radio_activacion) THEN
+        RAISE EXCEPTION 'El anclaje a 0 m no está dentro del radio';
+    END IF;
+    IF EXISTS (SELECT 1 FROM vc05_anclajes
+                WHERE id_recurso_3d = 'RA-CCS-PLZ-001'
+                  AND fn_distancia_km(v_lat + 1, v_lon, latitud, longitud) * 1000 <= radio_activacion) THEN
+        RAISE EXCEPTION 'El anclaje a 111 km está dentro del radio';
+    END IF;
+END $$;
+ROLLBACK;
+
+-- debe funcionar: C06 lista todas las paradas de las rutas y no habilita las que no están activas · Autor: Carlota
+BEGIN;
+DO $$
+BEGIN
+    IF (SELECT COUNT(DISTINCT ruta_estado || ruta_municipio || ruta_nombre || codigo_terminal) FROM vc06_paradas_ruta)
+       <> (SELECT COUNT(*) FROM incluye_parada) THEN
+        RAISE EXCEPTION 'C06 no lista todas las paradas';
+    END IF;
+    IF EXISTS (SELECT 1 FROM vc06_paradas_ruta v
+                 JOIN parada p ON p.codigo_terminal = v.codigo_terminal
+                WHERE p.estado_operativo <> 'activa' AND (v.parada_activa OR v.habilitada_transbordo))
+       OR NOT EXISTS (SELECT 1 FROM vc06_paradas_ruta WHERE codigo_terminal = 'TLF-MER-03' AND NOT habilitada_transbordo) THEN
+        RAISE EXCEPTION 'C06 habilita una parada que no está activa';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM vc06_paradas_ruta
+                    WHERE codigo_terminal = 'BUS-MCB-02' AND via_compartida = 'Av. 5 de Julio'
+                      AND via_habilitada AND incidencias_vigentes = 1 AND NOT habilitada_transbordo) THEN
+        RAISE EXCEPTION 'C06 no cuenta la incidencia de la Av. 5 de Julio';
+    END IF;
+END $$;
+ROLLBACK;
+
+-- debe funcionar: C06 y REP-07 coinciden en las paradas habilitadas para transbordo · Autor: Carlota
+BEGIN;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM vc06_paradas_ruta
+                WHERE habilitada_transbordo AND NOT fn_parada_habilitada(codigo_terminal)) THEN
+        RAISE EXCEPTION 'C06 habilita una parada que REP-07 no habilita';
+    END IF;
+    IF EXISTS (SELECT 1 FROM vr07_disponibilidad_paradas r
+                WHERE r.habilitada_transbordo
+                  AND EXISTS (SELECT 1 FROM incluye_parada v WHERE v.codigo_terminal = r.codigo_terminal)
+                  AND NOT EXISTS (SELECT 1 FROM vc06_paradas_ruta v
+                                   WHERE v.codigo_terminal = r.codigo_terminal AND v.habilitada_transbordo)) THEN
+        RAISE EXCEPTION 'REP-07 habilita una parada que C06 no habilita';
+    END IF;
+END $$;
+ROLLBACK;
+
+-- debe funcionar: REP-01 cuenta los pasos, los recorridos y los visitantes extranjeros de las tablas · Autor: Carlota
+BEGIN;
+DO $$
+BEGIN
+    IF (SELECT COUNT(*) FROM vr01_afluencia)
+       <> (SELECT COUNT(*) FROM registra_fecha_hora) + (SELECT COUNT(*) FROM realiza_fecha_hora) THEN
+        RAISE EXCEPTION 'REP-01 no tiene todas las visitas';
+    END IF;
+    IF (SELECT COUNT(DISTINCT visitante_extranjero) FROM vr01_afluencia WHERE tipo = 'Ruta')
+       <> (SELECT COUNT(*) FROM visitante v
+            WHERE v.pais_origen <> 'Venezuela'
+              AND EXISTS (SELECT 1 FROM realiza_fecha_hora r
+                           WHERE r.tipo_doc_visitante = v.tipo_documento AND r.num_doc_visitante = v.numero_documento)) THEN
+        RAISE EXCEPTION 'REP-01 no cuenta bien los visitantes extranjeros';
+    END IF;
+    IF (SELECT COUNT(*) FROM vr01_afluencia WHERE fecha BETWEEN '2026-11-01' AND '2026-11-30')
+       <> (SELECT COUNT(*) FROM registra_fecha_hora WHERE fecha_hora >= '2026-11-01' AND fecha_hora < '2026-12-01')
+        + (SELECT COUNT(*) FROM realiza_fecha_hora WHERE fecha_hora >= '2026-11-01' AND fecha_hora < '2026-12-01') THEN
+        RAISE EXCEPTION 'REP-01 no filtra bien el rango de fechas';
+    END IF;
+END $$;
+ROLLBACK;
+
+-- debe funcionar: REP-01 da el día de mayor afluencia del rango (2 pasos en lunes, 1 en martes) · Autor: Carlota
+BEGIN;
+CALL sp_registrar_paso('cédula de identidad', 'V-18234567', 'Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo', '2026-08-03 10:00');
+CALL sp_registrar_paso('cédula de identidad', 'V-18234567', 'Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo', '2026-08-10 10:00');
+CALL sp_registrar_paso('cédula de identidad', 'V-18234567', 'Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo', '2026-08-11 10:00');
+DO $$
+DECLARE
+    v_dia VARCHAR;
+BEGIN
+    v_dia := fn_dia_mayor_afluencia('Hito', 'Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo', '2026-08-01', '2026-08-31');
+    IF v_dia IS NULL OR v_dia <> 'lunes' THEN
+        RAISE EXCEPTION 'El día de mayor afluencia debía ser lunes';
+    END IF;
+    v_dia := fn_dia_mayor_afluencia('Hito', 'Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo', '2026-08-10', '2026-08-11');
+    IF v_dia IS NULL OR v_dia <> 'lunes; martes' THEN
+        RAISE EXCEPTION 'El empate debía dar lunes y martes';
+    END IF;
+END $$;
+ROLLBACK;
+
+-- debe funcionar: REP-02 muestra un hito con 2 incidencias críticas, la más antigua y su evento afectado · Autor: Mauricio
+BEGIN;
+DELETE FROM evento WHERE nombre = 'Festival de Música en el Teresa Carreño';
+CALL sp_registrar_evento('Evento de prueba', '2028-01-10', '2028-01-11', 'Distrito Capital', 'Libertador', 'Santa Teresa', 'Teatro Teresa Carreño');
+CALL sp_reportar_incidencia('ente', 'G-20000202-1', NULL, '2026-12-02 10:00', '2028-01-15', 'Prueba', 'crítico',
+                            'Distrito Capital', 'Libertador', 'Santa Teresa', 'Teatro Teresa Carreño', NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL sp_reportar_incidencia('ente', 'G-20000202-1', NULL, '2026-12-03 10:00', '2028-01-15', 'Prueba', 'crítico',
+                            'Distrito Capital', 'Libertador', 'Santa Teresa', 'Teatro Teresa Carreño', NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL sp_reportar_incidencia('ente', 'G-20000202-1', NULL, '2026-12-01 10:00', '2028-01-15', 'Prueba', 'medio',
+                            'Distrito Capital', 'Libertador', 'Santa Teresa', 'Teatro Teresa Carreño', NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+DO $$
+BEGIN
+    IF (SELECT COUNT(*) FROM vr02_conservacion_hitos) <> (SELECT COUNT(*) FROM hito) THEN
+        RAISE EXCEPTION 'REP-02 no tiene una fila por hito';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM vr02_conservacion_hitos
+                    WHERE hito = 'Teatro Teresa Carreño' AND incidencias_critico = 2 AND incidencias_medio = 1
+                      AND incidencias_bajo = 0 AND incidencia_mas_antigua = '2026-12-01 10:00'
+                      AND eventos_afectados = 'Evento de prueba') THEN
+        RAISE EXCEPTION 'REP-02 no cuenta bien las incidencias del hito';
+    END IF;
+    IF (SELECT SUM(incidencias_bajo + incidencias_medio + incidencias_critico) FROM vr02_conservacion_hitos)
+       <> (SELECT COUNT(*) FROM incidencia
+            WHERE estado = 'activo' AND hito_nombre IS NOT NULL
+              AND (fecha_prorroga >= CURRENT_DATE
+                OR (fecha_prorroga IS NULL AND fecha_estimada_resolucion >= CURRENT_DATE))) THEN
+        RAISE EXCEPTION 'REP-02 no suma las incidencias activas de los hitos';
+    END IF;
+END $$;
+ROLLBACK;
+
+-- debe funcionar: REP-03 suma las credenciales de cada estado, los beneficiarios y los montos · Autor: Luis
+BEGIN;
+DO $$
+BEGIN
+    IF (SELECT COUNT(*) FROM vr03_demanda_servicios) <> (SELECT COUNT(*) FROM credencial)
+       OR (SELECT SUM(canjeada) FROM vr03_demanda_servicios) <> (SELECT COUNT(*) FROM credencial WHERE estado = 'canjeado')
+       OR (SELECT SUM(cancelada) FROM vr03_demanda_servicios) <> (SELECT COUNT(*) FROM credencial WHERE estado = 'cancelado')
+       OR (SELECT SUM(vencida) FROM vr03_demanda_servicios) <> (SELECT COUNT(*) FROM credencial WHERE estado = 'vencido') THEN
+        RAISE EXCEPTION 'REP-03 no cuenta bien las credenciales';
+    END IF;
+    IF (SELECT SUM(cantidad_beneficiarios) FROM vr03_demanda_servicios) <> (SELECT SUM(cantidad_beneficiarios) FROM credencial)
+       OR (SELECT SUM(monto_abonado) FROM vr03_demanda_servicios) <> (SELECT SUM(monto_abonado) FROM credencial) THEN
+        RAISE EXCEPTION 'REP-03 no suma bien los beneficiarios o los montos';
+    END IF;
+    IF (SELECT COUNT(*) FROM vr03_demanda_servicios WHERE tipo = 'Hito')
+       <> (SELECT COUNT(*) FROM credencial WHERE hito_nombre IS NOT NULL) THEN
+        RAISE EXCEPTION 'REP-03 no separa los hitos de los servicios';
+    END IF;
+END $$;
+ROLLBACK;
+
+-- debe funcionar: REP-04 tiene una fila por incidencia, con su generador, y cuenta los días abiertos · Autor: Mauricio
+BEGIN;
+DO $$
+BEGIN
+    IF (SELECT COUNT(*) FROM vr04_incidencias) <> (SELECT COUNT(*) FROM incidencia) THEN
+        RAISE EXCEPTION 'REP-04 no tiene una fila por incidencia';
+    END IF;
+    IF (SELECT COUNT(*) FROM vr04_incidencias WHERE tipo_generador = 'guía')
+       <> (SELECT COUNT(*) FROM incidencia i JOIN guia g ON g.id_generador = i.id_generador) THEN
+        RAISE EXCEPTION 'REP-04 no identifica a los guías';
+    END IF;
+    IF EXISTS (SELECT 1 FROM vr04_incidencias
+                WHERE (estado = 'resuelto' AND dias_abiertos IS NOT NULL)
+                   OR (estado <> 'resuelto' AND fecha_deteccion + dias_abiertos <> CURRENT_DATE)) THEN
+        RAISE EXCEPTION 'REP-04 no cuenta bien los días abiertos';
+    END IF;
+END $$;
+ROLLBACK;
+
+-- debe funcionar: REP-05 promedia solo las evaluaciones verificadas de cada ruta · Autor: Carlota
+BEGIN;
+DO $$
+BEGIN
+    IF (SELECT COUNT(codigo_resena) FROM vr05_desempeno_rutas)
+       <> (SELECT COUNT(*) FROM evaluacion WHERE ruta_nombre IS NOT NULL AND verificacion_recorrido) THEN
+        RAISE EXCEPTION 'REP-05 no tiene todas las evaluaciones verificadas';
+    END IF;
+    IF (SELECT COUNT(DISTINCT estado || municipio || ruta) FROM vr05_desempeno_rutas) <> (SELECT COUNT(*) FROM ruta) THEN
+        RAISE EXCEPTION 'REP-05 no tiene todas las rutas';
+    END IF;
+    IF (SELECT AVG(calificacion) FROM vr05_desempeno_rutas WHERE ruta = 'Ruta Colonial de Coro')
+       <> (SELECT AVG(calificacion) FROM evaluacion WHERE ruta_nombre = 'Ruta Colonial de Coro' AND verificacion_recorrido) THEN
+        RAISE EXCEPTION 'REP-05 no promedia bien la calificación';
+    END IF;
+END $$;
+ROLLBACK;
+
+-- debe funcionar: REP-06 clasifica cada experiencia como vigente, vencida o por activar · Autor: Luis
+BEGIN;
+DO $$
+BEGIN
+    IF (SELECT COUNT(*) FROM vr06_experiencias) <> (SELECT COUNT(*) FROM experiencia) THEN
+        RAISE EXCEPTION 'REP-06 no tiene una fila por experiencia';
+    END IF;
+    IF (SELECT COUNT(*) FROM vr06_experiencias WHERE vigencia = 'vigente')
+       <> (SELECT COUNT(*) FROM experiencia
+            WHERE fecha_activacion <= CURRENT_DATE AND (fecha_vencimiento IS NULL OR fecha_vencimiento >= CURRENT_DATE))
+       OR (SELECT COUNT(*) FROM vr06_experiencias WHERE vigencia = 'por activar')
+       <> (SELECT COUNT(*) FROM experiencia WHERE fecha_activacion > CURRENT_DATE) THEN
+        RAISE EXCEPTION 'REP-06 no calcula bien la vigencia';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM vr06_experiencias
+                    WHERE titulo = 'Ruta del Chocolate de Paria' AND hitos_incluidos IS NULL
+                      AND servicios_integrados = 'Ruta de la hacienda; Taller de chocolatería') THEN
+        RAISE EXCEPTION 'REP-06 no lista bien los servicios';
+    END IF;
+END $$;
+ROLLBACK;
+
+-- debe funcionar: REP-07 tiene una fila por vía adyacente, y una parada fuera de servicio no está habilitada · Autor: Carlota
+BEGIN;
+UPDATE parada SET estado_operativo = 'fuera de servicio' WHERE codigo_terminal = 'BUS-COR-01';
+DO $$
+BEGIN
+    IF (SELECT COUNT(via) FROM vr07_disponibilidad_paradas) <> (SELECT COUNT(*) FROM adyacente_a)
+       OR (SELECT COUNT(DISTINCT codigo_terminal) FROM vr07_disponibilidad_paradas) <> (SELECT COUNT(*) FROM parada) THEN
+        RAISE EXCEPTION 'REP-07 no tiene todas las paradas y vías';
+    END IF;
+    IF EXISTS (SELECT 1 FROM vr07_disponibilidad_paradas WHERE codigo_terminal = 'BUS-COR-01' AND habilitada_transbordo) THEN
+        RAISE EXCEPTION 'REP-07 habilita una parada fuera de servicio';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM vr07_disponibilidad_paradas WHERE codigo_terminal = 'BUS-CUM-01' AND habilitada_transbordo) THEN
+        RAISE EXCEPTION 'REP-07 no habilita una parada con una vía abierta y otra cerrada';
+    END IF;
+END $$;
 ROLLBACK;
 
 -- =============================================================================
@@ -551,7 +821,8 @@ BEGIN;
 SET ROLE u_visitante;
 SELECT * FROM vc01_ficha_hito;
 SELECT * FROM vc03_servicios_recorrido;
-SELECT * FROM vc05_anclajes_cercanos;
+SELECT fn_distancia_km(10.5061, -66.9146, latitud, longitud) FROM vc05_anclajes;
+SELECT fn_minutos_traslado(5);
 SELECT * FROM va_hito_parada;
 CALL sp_reportar_incidencia('visitante', 'cédula de identidad', 'V-18234567', '2026-12-05 10:00', '2028-01-15', 'Prueba', 'bajo',
                             'Zulia', 'Maracaibo', 'Bolívar', 'Teatro Baralt', NULL, NULL, NULL, NULL, NULL, NULL, NULL);
@@ -566,7 +837,10 @@ SELECT * FROM vr03_demanda_servicios;
 SELECT * FROM vr04_incidencias;
 SELECT * FROM vr05_desempeno_rutas;
 SELECT * FROM vr06_experiencias;
-SELECT * FROM vr07_disponibilidad_paradas;
+SELECT * FROM vr07_disponibilidad_paradas
+ WHERE codigo_terminal IN (SELECT codigo_terminal FROM va_ruta_parada WHERE ruta_nombre = 'Ruta Colonial de Coro');
+SELECT tipo, nombre, fn_dia_mayor_afluencia(tipo, estado, municipio, parroquia, nombre, '2026-11-01', '2026-11-30')
+  FROM vr01_afluencia;
 ROLLBACK;
 
 -- debe fallar: seguridad (permission denied for view vc01_ficha_hito)

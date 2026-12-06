@@ -1063,7 +1063,7 @@ ALTER TABLE evaluacion
 CREATE INDEX idx_hito_nombre_upper   -- excepción: CREATE INDEX (diseño físico)
     ON hito (UPPER(nombre));
 
--- Incidencias activas y vencidas (vistas vr02, vr04, vr05, vr07 y vc06): filtran
+-- Incidencias activas y vencidas (vistas vr02, vr07 y vc06): filtran
 -- por estado y comparan la fecha estimada de resolución. Índice compuesto con
 -- estado como prefijo izquierdo, porque es la columna de igualdad (Práctica,
 -- caso 4).
@@ -3035,6 +3035,208 @@ EXCEPTION
         RAISE;
 END $$;
 
+-- =============================================================================
+-- 9. APOYO DE CONSULTAS Y REPORTES
+--    Las funciones que leen tablas son SECURITY DEFINER: las llaman las vistas de
+--    07 y 08, y quien consulta una vista no tiene permisos sobre las tablas.
+-- =============================================================================
+
+-- RF-VA-03: minutos de traslado para una distancia en km. Supuesto: velocidad
+-- media de 30 km/h (2 minutos por km). Es el único lugar donde está ese valor.
+-- Autor: Luis
+CREATE OR REPLACE FUNCTION fn_minutos_traslado(p_km NUMERIC)
+RETURNS NUMERIC LANGUAGE plpgsql AS $$
+DECLARE
+    v_velocidad_kmh NUMERIC := 30;
+BEGIN
+    RETURN p_km * 60 / v_velocidad_kmh;
+END $$;
+
+-- RF-VA-06 y RF-REP-07: una parada está habilitada para transbordo si está activa
+-- y tiene al menos una vía adyacente habilitada y sin incidencias vigentes (RR-14,
+-- RR-15 y RR-44). v_parada_via se crea en 07_consultas.sql.
+-- Autor: Carlota
+CREATE OR REPLACE FUNCTION fn_parada_habilitada(p_codigo VARCHAR)
+RETURNS BOOLEAN LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    RETURN EXISTS (SELECT 1 FROM parada p
+                     JOIN v_parada_via v ON v.codigo_terminal = p.codigo_terminal
+                    WHERE p.codigo_terminal = p_codigo AND p.estado_operativo = 'activa'
+                      AND v.estado_habilitacion = 'habilitada' AND v.incidencias_vigentes = 0);
+END $$;
+
+-- Agrega un texto al final de una lista separada por punto y coma.
+-- Autor: Mauricio
+CREATE OR REPLACE FUNCTION fn_agregar_a_lista(p_lista VARCHAR, p_texto VARCHAR)
+RETURNS VARCHAR LANGUAGE plpgsql AS $$
+BEGIN
+    IF p_lista IS NULL THEN RETURN p_texto; END IF;
+    RETURN p_lista || '; ' || p_texto;
+END $$;
+
+-- RF-REP-01 y RF-REP-02: categorías de un hito.
+-- Autor: Mauricio
+CREATE OR REPLACE FUNCTION fn_categorias_hito(p_estado VARCHAR, p_municipio VARCHAR, p_parroquia VARCHAR, p_hito VARCHAR)
+RETURNS VARCHAR LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_fila  RECORD;
+    v_lista VARCHAR;
+BEGIN
+    FOR v_fila IN SELECT nombre_categoria AS texto FROM clasificado_en
+                   WHERE hito_estado = p_estado AND hito_municipio = p_municipio
+                     AND hito_parroquia = p_parroquia AND hito_nombre = p_hito
+                   ORDER BY nombre_categoria LOOP
+        v_lista := fn_agregar_a_lista(v_lista, v_fila.texto);
+    END LOOP;
+    RETURN v_lista;
+END $$;
+
+-- RF-REP-02: eventos del hito que no han terminado y que están afectados porque el
+-- hito tiene una incidencia vigente o no está disponible.
+-- Autor: Mauricio
+CREATE OR REPLACE FUNCTION fn_eventos_afectados(p_estado VARCHAR, p_municipio VARCHAR, p_parroquia VARCHAR, p_hito VARCHAR)
+RETURNS VARCHAR LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_fila  RECORD;
+    v_lista VARCHAR;
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM hito
+                    WHERE nombre_estado = p_estado AND nombre_municipio = p_municipio
+                      AND nombre_parroquia = p_parroquia AND nombre = p_hito
+                      AND estado_operativo <> 'disponible')
+       AND NOT EXISTS (SELECT 1 FROM v_incidencia_vigente
+                        WHERE hito_estado = p_estado AND hito_municipio = p_municipio
+                          AND hito_parroquia = p_parroquia AND hito_nombre = p_hito) THEN
+        RETURN NULL;
+    END IF;
+    FOR v_fila IN SELECT e.nombre AS texto
+                    FROM programa p
+                    JOIN evento e ON e.nombre = p.nombre_evento
+                   WHERE p.hito_estado = p_estado AND p.hito_municipio = p_municipio
+                     AND p.hito_parroquia = p_parroquia AND p.hito_nombre = p_hito
+                     AND e.fecha_fin >= CURRENT_DATE   -- excepción: CURRENT_DATE para comparar con hoy
+                   ORDER BY e.fecha_inicio, e.nombre LOOP
+        v_lista := fn_agregar_a_lista(v_lista, v_fila.texto);
+    END LOOP;
+    RETURN v_lista;
+END $$;
+
+-- RF-REP-03: rutas que incluyen un hito.
+-- Autor: Luis
+CREATE OR REPLACE FUNCTION fn_rutas_hito(p_estado VARCHAR, p_municipio VARCHAR, p_parroquia VARCHAR, p_hito VARCHAR)
+RETURNS VARCHAR LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_fila  RECORD;
+    v_lista VARCHAR;
+BEGIN
+    FOR v_fila IN SELECT ruta_nombre || ' (' || ruta_municipio || ', ' || ruta_estado || ')' AS texto
+                    FROM incluye_hito
+                   WHERE hito_estado = p_estado AND hito_municipio = p_municipio
+                     AND hito_parroquia = p_parroquia AND hito_nombre = p_hito
+                   ORDER BY ruta_nombre, ruta_estado, ruta_municipio LOOP
+        v_lista := fn_agregar_a_lista(v_lista, v_fila.texto);
+    END LOOP;
+    RETURN v_lista;
+END $$;
+
+-- RF-REP-03: rutas de las experiencias que integran un servicio.
+-- Autor: Luis
+CREATE OR REPLACE FUNCTION fn_rutas_servicio(p_rif VARCHAR, p_servicio VARCHAR)
+RETURNS VARCHAR LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_fila  RECORD;
+    v_lista VARCHAR;
+BEGIN
+    FOR v_fila IN SELECT DISTINCT e.ruta_nombre || ' (' || e.ruta_municipio || ', ' || e.ruta_estado || ')' AS texto
+                    FROM integra i
+                    JOIN experiencia e ON e.titulo = i.exp_titulo AND e.fecha_activacion = i.exp_fecha_activacion
+                   WHERE i.rif_comercio = p_rif AND i.nombre_servicio = p_servicio
+                   ORDER BY texto LOOP
+        v_lista := fn_agregar_a_lista(v_lista, v_fila.texto);
+    END LOOP;
+    RETURN v_lista;
+END $$;
+
+-- RF-REP-06: hitos incluidos en una experiencia.
+-- Autor: Luis
+CREATE OR REPLACE FUNCTION fn_hitos_experiencia(p_titulo VARCHAR, p_activacion DATE)
+RETURNS VARCHAR LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_fila  RECORD;
+    v_lista VARCHAR;
+BEGIN
+    FOR v_fila IN SELECT hito_nombre AS texto FROM incluye
+                   WHERE exp_titulo = p_titulo AND exp_fecha_activacion = p_activacion
+                   ORDER BY hito_nombre LOOP
+        v_lista := fn_agregar_a_lista(v_lista, v_fila.texto);
+    END LOOP;
+    RETURN v_lista;
+END $$;
+
+-- RF-REP-06: servicios integrados en una experiencia.
+-- Autor: Luis
+CREATE OR REPLACE FUNCTION fn_servicios_experiencia(p_titulo VARCHAR, p_activacion DATE)
+RETURNS VARCHAR LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_fila  RECORD;
+    v_lista VARCHAR;
+BEGIN
+    FOR v_fila IN SELECT nombre_servicio AS texto FROM integra
+                   WHERE exp_titulo = p_titulo AND exp_fecha_activacion = p_activacion
+                   ORDER BY nombre_servicio LOOP
+        v_lista := fn_agregar_a_lista(v_lista, v_fila.texto);
+    END LOOP;
+    RETURN v_lista;
+END $$;
+
+-- RF-REP-06: vigencia de una experiencia en la fecha de hoy.
+-- Autor: Luis
+CREATE OR REPLACE FUNCTION fn_vigencia(p_activacion DATE, p_vencimiento DATE)
+RETURNS VARCHAR LANGUAGE plpgsql AS $$
+BEGIN
+    IF p_activacion > CURRENT_DATE THEN RETURN 'por activar';   -- excepción: CURRENT_DATE para comparar con hoy
+    ELSIF p_vencimiento < CURRENT_DATE THEN RETURN 'vencida';   -- excepción: CURRENT_DATE para comparar con hoy
+    END IF;
+    RETURN 'vigente';
+END $$;
+
+-- RF-REP-04: días que lleva abierta una incidencia, desde la detección hasta hoy.
+-- Las resueltas devuelven NULL: el modelo no guarda la fecha de cierre.
+-- Autor: Mauricio
+CREATE OR REPLACE FUNCTION fn_dias_abiertos(p_deteccion TIMESTAMP, p_estado VARCHAR)
+RETURNS INTEGER LANGUAGE plpgsql AS $$
+BEGIN
+    IF p_estado = 'resuelto' THEN RETURN NULL; END IF;
+    RETURN CURRENT_DATE - CAST(p_deteccion AS DATE);   -- excepción: CURRENT_DATE y CAST a DATE para restar días
+END $$;
+
+-- RF-REP-01: día de la semana con más visitas de un hito o de una ruta entre dos
+-- fechas (NULL = sin límite). Si hay empate, los devuelve todos. vr01_afluencia se
+-- crea en 08_reportes.sql.
+-- Autor: Carlota
+CREATE OR REPLACE FUNCTION fn_dia_mayor_afluencia(p_tipo VARCHAR, p_estado VARCHAR, p_municipio VARCHAR,
+    p_parroquia VARCHAR, p_nombre VARCHAR, p_desde DATE, p_hasta DATE)
+RETURNS VARCHAR LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_fila  RECORD;
+    v_mayor INTEGER := 0;
+    v_lista VARCHAR;
+BEGIN
+    FOR v_fila IN SELECT dia_semana, COUNT(*) AS visitas
+                    FROM vr01_afluencia
+                   WHERE tipo = p_tipo AND estado = p_estado AND municipio = p_municipio AND nombre = p_nombre
+                     AND (parroquia = p_parroquia OR p_parroquia IS NULL)
+                     AND (fecha >= p_desde OR p_desde IS NULL) AND (fecha <= p_hasta OR p_hasta IS NULL)
+                   GROUP BY dia_semana
+                   ORDER BY visitas DESC, dia_semana LOOP
+        IF v_fila.visitas >= v_mayor THEN
+            v_mayor := v_fila.visitas;
+            v_lista := fn_agregar_a_lista(v_lista, v_fila.dia_semana);
+        END IF;
+    END LOOP;
+    RETURN v_lista;
+END $$;
+
 -- >>>>> 06_insert.sql
 
 -- =============================================================================
@@ -4393,6 +4595,7 @@ INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado,
 INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Mérida', 'Libertador', 'Fin de semana en Mérida', 'Mérida', 'Libertador', 'Sagrario', 'Catedral de Mérida', 1);
 INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Mérida', 'Libertador', 'Fin de semana en Mérida', 'Mérida', 'Libertador', 'Milla', 'Teleférico de Mérida (Estación Barinitas)', 2);
 INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden) VALUES ('Mérida', 'Libertador', 'Fin de semana en Mérida', 'TLF-MER-02', 3);
+INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden) VALUES ('Mérida', 'Libertador', 'Fin de semana en Mérida', 'TLF-MER-03', 4);
 
 INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial', 'Nueva Esparta', 'Arismendi', 'La Asunción', 'Castillo de Santa Rosa de la Eminencia', 1);
 INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial', 'Nueva Esparta', 'Arismendi', 'La Asunción', 'Catedral de La Asunción', 2);
@@ -4509,6 +4712,7 @@ INSERT INTO experiencia (titulo, fecha_activacion, descripcion, precio_total, cu
     ('Mérida Colonial y Cumbres', '2026-11-01', 'Ciudad colonial, teleférico y parque con baquiano.', 4200.0, 12, 15.0, '2027-04-30', 'MERCUM15', 'J-30678943-2', 'RNT-2411', 'LG-9011', 'Mérida', 'Libertador', 'Mérida Colonial y Teleférico'),
     ('Páramo y Laguna de Mucubají', '2026-12-01', 'Jornada de alta montaña en el páramo merideño.', 3600.0, 10, 0.0, '2027-05-31', NULL, 'J-30678943-2', 'RNT-2411', 'LG-9011', 'Mérida', 'Rangel', 'Ruta de los Páramos Merideños'),
     ('Coro Patrimonio de la Humanidad', '2026-11-08', 'Casco colonial y dunas con alojamiento incluido.', 3900.0, 18, 12.5, '2027-03-15', 'COROPH12', 'J-30456721-0', 'RNT-2520', 'LG-9020', 'Falcón', 'Miranda', 'Ruta Colonial de Coro'),
+    ('Semana Santa Colonial en Coro', '2027-03-01', 'Templos y casas coloniales de Coro durante la Semana Santa.', 4100.0, 18, 10.0, '2027-04-04', 'COROSS10', 'J-30456721-0', 'RNT-2520', 'LG-9020', 'Falcón', 'Miranda', 'Ruta Colonial de Coro'),
     ('Ciudad Bolívar, Cuna del Congreso', '2026-11-20', 'Historia de la Angostura de Bolívar.', 1500.0, 25, 8.0, '2027-02-15', 'CBOL0820', 'J-31345610-9', 'RNT-2630', 'LG-9030', 'Bolívar', 'Heres', 'Ruta Histórica de Ciudad Bolívar'),
     ('Castillos y Cacao de Cumaná', '2026-11-25', 'Fortalezas coloniales y degustación de cacao.', 2700.0, 16, 0.0, '2027-03-20', NULL, 'J-30789054-3', 'RNT-2740', 'LG-9040', 'Sucre', 'Sucre', 'Ruta de los Castillos de Cumaná'),
     ('Maracaibo Histórica y Zuliana', '2026-12-02', 'Centro histórico y cena zuliana.', 2200.0, 20, 7.5, '2027-04-10', 'MCBHZ075', 'J-31123498-7', 'RNT-2850', 'LG-9050', 'Zulia', 'Maracaibo', 'Ruta Maracucha Histórica'),
@@ -4532,8 +4736,11 @@ INSERT INTO incluye (exp_titulo, exp_fecha_activacion, hito_estado, hito_municip
     ('Mérida Colonial y Cumbres', '2026-11-01', 'Mérida', 'Libertador', 'Milla', 'Teleférico de Mérida (Estación Barinitas)'),
     ('Páramo y Laguna de Mucubají', '2026-12-01', 'Mérida', 'Rangel', 'Apartaderos', 'Laguna de Mucubají'),
     ('Coro Patrimonio de la Humanidad', '2026-11-08', 'Falcón', 'Miranda', 'Santa Ana', 'Catedral de Coro'),
+    ('Semana Santa Colonial en Coro', '2027-03-01', 'Falcón', 'Miranda', 'Santa Ana', 'Catedral de Coro'),
     ('Coro Patrimonio de la Humanidad', '2026-11-08', 'Falcón', 'Miranda', 'Santa Ana', 'Casa de las Ventanas de Hierro'),
+    ('Semana Santa Colonial en Coro', '2027-03-01', 'Falcón', 'Miranda', 'Santa Ana', 'Casa de las Ventanas de Hierro'),
     ('Coro Patrimonio de la Humanidad', '2026-11-08', 'Falcón', 'Miranda', 'San Antonio', 'Parque Nacional Los Médanos de Coro'),
+    ('Semana Santa Colonial en Coro', '2027-03-01', 'Falcón', 'Miranda', 'San Antonio', 'Parque Nacional Los Médanos de Coro'),
     ('Ciudad Bolívar, Cuna del Congreso', '2026-11-20', 'Bolívar', 'Heres', 'Catedral', 'Casa del Congreso de Angostura'),
     ('Ciudad Bolívar, Cuna del Congreso', '2026-11-20', 'Bolívar', 'Heres', 'Catedral', 'Paseo Orinoco'),
     ('Castillos y Cacao de Cumaná', '2026-11-25', 'Sucre', 'Sucre', 'Altagracia', 'Castillo de San Antonio de la Eminencia'),
@@ -4558,6 +4765,7 @@ INSERT INTO integra (exp_titulo, exp_fecha_activacion, rif_comercio, nombre_serv
     ('Mérida Colonial y Cumbres', '2026-11-01', 'J-30567832-1', 'Menú andino'),
     ('Páramo y Laguna de Mucubají', '2026-12-01', 'J-30678943-2', 'Equipo de montaña'),
     ('Coro Patrimonio de la Humanidad', '2026-11-08', 'J-30456721-0', 'Traslado a Los Médanos'),
+    ('Semana Santa Colonial en Coro', '2027-03-01', 'J-30456721-0', 'Traslado a Los Médanos'),
     ('Castillos y Cacao de Cumaná', '2026-11-25', 'J-30789054-3', 'Degustación de cacao'),
     ('Maracaibo Histórica y Zuliana', '2026-12-02', 'J-31123498-7', 'Menú zuliano'),
     ('Barquisimeto Devota con Sabor Larense', '2026-11-10', 'J-31567832-1', 'Menú larense'),
@@ -4803,22 +5011,35 @@ COMMIT;
 --  07_consultas.sql · Vistas de las 7 consultas de valor agregado (vc01 a vc07)
 --  y vistas de lectura de la aplicación (va_*).
 --  Los parámetros de cada consulta son el WHERE que se aplica sobre la vista;
---  cada una trae un ejemplo de uso.
+--  cada una trae un ejemplo de uso. Si el parámetro es una posición libre (C03 y
+--  C05), el cálculo va en la consulta que ejecuta web/server.js sobre la vista.
 --  Las vistas no muestran contraseñas. Las que tienen datos de un actor
 --  (va_perfil_*, va_historial, va_credencial) las filtra el servidor con la
 --  sesión iniciada.
 -- =============================================================================
 
 -- RR-44: incidencias vigentes: activas cuya fecha límite (la prórroga o, si no
--- hay, la fecha estimada) no ha pasado. La usan vc06 y los reportes.
+-- hay, la fecha estimada) no ha pasado. La usan v_parada_via y los reportes.
 -- Autor: Mauricio
 CREATE VIEW v_incidencia_vigente AS
-SELECT numero_reporte, severidad, hito_estado, hito_municipio, hito_parroquia, hito_nombre,
+SELECT numero_reporte, severidad, fecha_hora_deteccion, hito_estado, hito_municipio, hito_parroquia, hito_nombre,
        via_estado, via_municipio, via_nombre
   FROM incidencia
  WHERE estado = 'activo'
    AND ((fecha_prorroga IS NULL AND fecha_estimada_resolucion >= CURRENT_DATE)   -- excepción: CURRENT_DATE para comparar con hoy
      OR fecha_prorroga >= CURRENT_DATE);   -- excepción: CURRENT_DATE para comparar con hoy
+
+-- Vías adyacentes a cada parada, su estado y sus incidencias vigentes. La usan
+-- vc06, vr07 y fn_parada_habilitada.
+-- Autor: Carlota
+CREATE VIEW v_parada_via AS
+SELECT a.codigo_terminal, a.via_estado, a.via_municipio, a.via_nombre, v.estado_habilitacion,
+       (SELECT COUNT(*) FROM v_incidencia_vigente i
+         WHERE i.via_estado = a.via_estado AND i.via_municipio = a.via_municipio
+           AND i.via_nombre = a.via_nombre) AS incidencias_vigentes
+  FROM adyacente_a a
+  JOIN via v
+    ON v.nombre_estado = a.via_estado AND v.nombre_municipio = a.via_municipio AND v.nombre = a.via_nombre;
 
 -- =============================================================================
 -- 1. CONSULTAS DE VALOR AGREGADO
@@ -4871,7 +5092,7 @@ SELECT c.nombre_categoria AS categoria, r.nombre_estado AS estado, r.nombre_muni
 -- Autor: Luis
 CREATE VIEW v_servicio_hito_ruta AS
 SELECT i.ruta_estado, i.ruta_municipio, i.ruta_nombre, i.hito_nombre, s.rif_comercio, s.nombre AS servicio,
-       s.tipologia, c.razon_social, c.hora_apertura, c.hora_cierre,
+       s.tipologia, c.razon_social, c.latitud, c.longitud, c.hora_apertura, c.hora_cierre,
        fn_distancia_km(c.latitud, c.longitud, h.latitud, h.longitud) AS distancia_km
   FROM incluye_hito i
   JOIN hito h
@@ -4880,21 +5101,37 @@ SELECT i.ruta_estado, i.ruta_municipio, i.ruta_nombre, i.hito_nombre, s.rif_come
  CROSS JOIN servicio s
   JOIN comercio c ON c.rif = s.rif_comercio;
 
--- C03 · RF-VA-03: servicios de una tipología cerca de los hitos de una ruta,
--- con el hito más cercano y el tiempo estimado de llegada a 30 km/h (2 min/km).
+-- C03 · RF-VA-03: servicios de una tipología a lo largo de una ruta. Muestra el
+-- hito de la ruta más cercano al servicio (distancia_km) y la distancia y el
+-- tiempo estimado de llegada desde el inicio de la ruta, que es su hito de orden 1.
 -- Uso: SELECT * FROM vc03_servicios_recorrido
---       WHERE ruta_nombre = 'Ruta Colonial de Coro' AND distancia_km <= 5;
+--       WHERE ruta_nombre = 'Ruta Colonial de Coro' AND tipologia = 'alojamiento' AND distancia_km <= 5;
+-- Desde la posición actual (latitud 11.40, longitud -69.67):
+--      SELECT servicio, comercio,
+--             fn_distancia_km(11.40, -69.67, latitud, longitud) AS distancia_km_desde_posicion,
+--             fn_minutos_traslado(fn_distancia_km(11.40, -69.67, latitud, longitud)) AS tiempo_estimado_min_desde_posicion
+--        FROM vc03_servicios_recorrido
+--       WHERE ruta_nombre = 'Ruta Colonial de Coro' AND tipologia = 'alojamiento'
+--       ORDER BY distancia_km_desde_posicion;
 -- Autor: Luis
 CREATE VIEW vc03_servicios_recorrido AS
 SELECT x.ruta_estado, x.ruta_municipio, x.ruta_nombre, x.tipologia, x.servicio, x.rif_comercio,
-       x.razon_social AS comercio, x.hora_apertura, x.hora_cierre, x.hito_nombre AS hito_mas_cercano,
-       x.distancia_km, x.distancia_km * 2 AS tiempo_estimado_min
+       x.razon_social AS comercio, x.latitud, x.longitud, x.hora_apertura, x.hora_cierre,
+       x.hito_nombre AS hito_mas_cercano, x.distancia_km, i.hito_nombre AS hito_inicio,
+       fn_distancia_km(h.latitud, h.longitud, x.latitud, x.longitud) AS distancia_km_desde_inicio,
+       fn_minutos_traslado(fn_distancia_km(h.latitud, h.longitud, x.latitud, x.longitud)) AS tiempo_estimado_min_desde_inicio
   FROM v_servicio_hito_ruta x
+  LEFT JOIN incluye_hito i
+    ON i.ruta_estado = x.ruta_estado AND i.ruta_municipio = x.ruta_municipio AND i.ruta_nombre = x.ruta_nombre
+   AND i.orden = 1
+  LEFT JOIN hito h
+    ON h.nombre_estado = i.hito_estado AND h.nombre_municipio = i.hito_municipio
+   AND h.nombre_parroquia = i.hito_parroquia AND h.nombre = i.hito_nombre
  WHERE x.distancia_km <= ALL (SELECT y.distancia_km FROM v_servicio_hito_ruta y
                                WHERE y.ruta_estado = x.ruta_estado AND y.ruta_municipio = x.ruta_municipio
                                  AND y.ruta_nombre = x.ruta_nombre AND y.rif_comercio = x.rif_comercio
                                  AND y.servicio = x.servicio)
- ORDER BY x.ruta_nombre, x.distancia_km;
+ ORDER BY x.ruta_nombre, distancia_km_desde_inicio;
 
 -- C04 · RF-VA-04: calificación y seguridad promedio de cada ruta evaluada.
 -- Uso: SELECT * FROM vc04_promedio_ruta WHERE ruta_nombre = 'Ruta Colonial de Coro';
@@ -4918,45 +5155,56 @@ SELECT e.ruta_estado, e.ruta_municipio, e.ruta_nombre, e.codigo_resena, e.fecha_
     ON p.ruta_estado = e.ruta_estado AND p.ruta_municipio = e.ruta_municipio AND p.ruta_nombre = e.ruta_nombre
  ORDER BY e.fecha_emision DESC, e.codigo_resena;
 
--- C05 · RF-VA-05: realidad aumentada. Anclajes cercanos a un hito de origen (la
--- posición del dispositivo), con sus hipervínculos, la distancia en metros y si
--- el dispositivo está dentro del radio de activación.
--- Uso: SELECT * FROM vc05_anclajes_cercanos
---       WHERE origen_hito = 'Plaza Bolívar de Caracas' AND distancia_m <= 1000;
+-- C05 · RF-VA-05: realidad aumentada. Una fila por anclaje e hipervínculo, con los
+-- datos que necesita la cámara. El origen es una posición libre (latitud, longitud
+-- y elevación): la distancia se calcula en la consulta, no en la vista.
+-- Uso (origen 10.5061, -66.9146, elevación 900 m, hasta 1000 m de distancia):
+--      SELECT id_recurso_3d, hito, hipervinculo,
+--             fn_distancia_km(10.5061, -66.9146, latitud, longitud) * 1000 AS distancia_m,
+--             900 - altitud_suelo AS diferencia_elevacion_m,
+--             fn_distancia_km(10.5061, -66.9146, latitud, longitud) * 1000 <= radio_activacion AS dentro_radio
+--        FROM vc05_anclajes
+--       WHERE fn_distancia_km(10.5061, -66.9146, latitud, longitud) * 1000 <= 1000
+--       ORDER BY distancia_m;
 -- Autor: Mauricio
-CREATE VIEW vc05_anclajes_cercanos AS
-SELECT o.nombre_estado AS origen_estado, o.nombre_municipio AS origen_municipio,
-       o.nombre_parroquia AS origen_parroquia, o.nombre AS origen_hito,
-       a.id_recurso_3d, a.hito_nombre, l.hipervinculo,
-       fn_distancia_km(o.latitud, o.longitud, a.latitud, a.longitud) * 1000 AS distancia_m,
-       o.elevacion - a.altitud_suelo AS diferencia_elevacion_m,
-       fn_distancia_km(o.latitud, o.longitud, a.latitud, a.longitud) * 1000 <= a.radio_activacion AS dentro_radio
-  FROM hito o
- CROSS JOIN anclaje a
+CREATE VIEW vc05_anclajes AS
+SELECT a.id_recurso_3d, a.hito_estado AS estado, a.hito_municipio AS municipio, a.hito_parroquia AS parroquia,
+       a.hito_nombre AS hito, a.latitud, a.longitud, a.altitud_suelo, a.azimut, a.inclinacion, a.rotacion,
+       a.radio_activacion, a.escala, l.hipervinculo
+  FROM anclaje a
   LEFT JOIN anclaje_hipervinculo l ON l.id_recurso_3d = a.id_recurso_3d
- ORDER BY distancia_m;
+ ORDER BY a.id_recurso_3d, l.hipervinculo;
 
--- C06 · RF-VA-06: paradas a lo largo de una ruta cuya vía compartida con la ruta
--- está habilitada y sin incidencias vigentes (RR-14, RR-15 y RR-44).
+-- Apoyo de C06: vías que comparten una parada y una ruta.
+-- Autor: Carlota
+CREATE VIEW v_via_compartida AS
+SELECT t.ruta_estado, t.ruta_municipio, t.ruta_nombre, v.codigo_terminal, v.via_nombre,
+       v.estado_habilitacion, v.incidencias_vigentes
+  FROM v_parada_via v
+  JOIN transcurrido t
+    ON t.via_estado = v.via_estado AND t.via_municipio = v.via_municipio AND t.via_nombre = v.via_nombre;
+
+-- C06 · RF-VA-06: todas las paradas de una ruta y la verificación de la vía que
+-- comparten con ella (RR-14, RR-15 y RR-44). Está habilitada para transbordo si la
+-- parada está activa y esa vía está habilitada y sin incidencias vigentes. Si
+-- comparten varias vías sale una fila por vía; si no comparten ninguna, la vía
+-- sale NULL y la parada no está habilitada.
 -- Uso: SELECT * FROM vc06_paradas_ruta WHERE ruta_nombre = 'Ruta Colonial de Coro';
 -- Autor: Carlota
 CREATE VIEW vc06_paradas_ruta AS
 SELECT i.ruta_estado, i.ruta_municipio, i.ruta_nombre, i.orden, p.codigo_terminal, p.nombre AS parada,
        p.nombre_modalidad, p.estado_operativo, p.hora_apertura, p.hora_cierre, p.tarifa_basica,
-       p.adecuacion_discapacidad, v.nombre AS via_compartida
+       p.adecuacion_discapacidad, p.estado_operativo = 'activa' AS parada_activa, w.via_nombre AS via_compartida,
+       (w.via_nombre IS NOT NULL AND w.estado_habilitacion = 'habilitada') AS via_habilitada,
+       w.incidencias_vigentes,
+       (p.estado_operativo = 'activa' AND w.via_nombre IS NOT NULL AND w.estado_habilitacion = 'habilitada'
+        AND w.incidencias_vigentes = 0) AS habilitada_transbordo
   FROM incluye_parada i
   JOIN parada p ON p.codigo_terminal = i.codigo_terminal
-  JOIN adyacente_a a ON a.codigo_terminal = p.codigo_terminal
-  JOIN transcurrido t
-    ON t.ruta_estado = i.ruta_estado AND t.ruta_municipio = i.ruta_municipio AND t.ruta_nombre = i.ruta_nombre
-   AND t.via_estado = a.via_estado AND t.via_municipio = a.via_municipio AND t.via_nombre = a.via_nombre
-  JOIN via v
-    ON v.nombre_estado = a.via_estado AND v.nombre_municipio = a.via_municipio AND v.nombre = a.via_nombre
- WHERE v.estado_habilitacion = 'habilitada'
-   AND NOT EXISTS (SELECT 1 FROM v_incidencia_vigente n
-                    WHERE n.via_estado = v.nombre_estado AND n.via_municipio = v.nombre_municipio
-                      AND n.via_nombre = v.nombre)
- ORDER BY i.ruta_nombre, i.orden;
+  LEFT JOIN v_via_compartida w
+    ON w.ruta_estado = i.ruta_estado AND w.ruta_municipio = i.ruta_municipio AND w.ruta_nombre = i.ruta_nombre
+   AND w.codigo_terminal = i.codigo_terminal
+ ORDER BY i.ruta_nombre, i.orden, w.via_nombre;
 
 -- C07 · RF-VA-07: datos de una credencial por su código y si se puede canjear.
 -- Uso: SELECT * FROM vc07_credencial WHERE codigo_verificacion = 'CRD-2026-0004';
@@ -5017,7 +5265,7 @@ SELECT i.nombre,
  ORDER BY i.nombre;
 
 -- -----------------------------------------------------------------------------
--- 2.2 Patrimonio y realidad aumentada
+-- 2.2 Patrimonio (los anclajes de realidad aumentada se leen con vc05_anclajes)
 -- -----------------------------------------------------------------------------
 -- Autor: Mauricio
 CREATE VIEW va_hito_evento AS
@@ -5036,14 +5284,6 @@ SELECT c.hito_estado, c.hito_municipio, c.hito_parroquia, c.hito_nombre, p.nombr
     ON h.nombre_estado = c.hito_estado AND h.nombre_municipio = c.hito_municipio
    AND h.nombre_parroquia = c.hito_parroquia AND h.nombre = c.hito_nombre
  ORDER BY distancia_m;
-
--- Autor: Mauricio
-CREATE VIEW va_anclaje AS
-SELECT a.id_recurso_3d, a.hito_nombre, a.latitud, a.longitud, a.altitud_suelo, a.azimut, a.inclinacion,
-       a.rotacion, a.radio_activacion, a.escala, l.hipervinculo
-  FROM anclaje a
-  LEFT JOIN anclaje_hipervinculo l ON l.id_recurso_3d = a.id_recurso_3d
- ORDER BY a.id_recurso_3d, l.hipervinculo;
 
 -- -----------------------------------------------------------------------------
 -- 2.3 Red de movilidad
@@ -5299,140 +5539,238 @@ SELECT e.codigo_resena, e.calificacion, e.indice_seguridad, e.fecha_emision, e.o
 
 -- =============================================================================
 --  RutasVenezuela · Sistemas de Bases de Datos (INFO-02012) · NRC 16375 · Grupo 4
---  08_reportes.sql · Vistas de los 7 reportes (vr01 a vr07). Los parámetros del
---  reporte son el WHERE que se aplica sobre la vista.
+--  08_reportes.sql · Vistas de los 7 reportes (vr01 a vr07).
+--  Cada vista tiene las columnas de parámetros (para el WHERE) y las de salida.
+--  Cuando un parámetro obliga a contar después de filtrar (un rango de fechas, por
+--  ejemplo), la vista deja el detalle y el reporte es la consulta «Uso» de su
+--  comentario, con GROUP BY. web/server.js ejecuta esas mismas consultas.
+--  Las listas (categorías, rutas, hitos, servicios) van separadas por «; ».
+--  «Incidencia activa» es la incidencia vigente de RR-44 (v_incidencia_vigente).
 -- =============================================================================
 
--- REP-01 · RF-REP-01: afluencia por día en hitos (pasos) y rutas (recorridos).
--- La fecha queda como columna para filtrar un rango.
--- Uso: SELECT nombre, SUM(visitas) FROM vr01_afluencia
---       WHERE fecha BETWEEN '2026-11-01' AND '2026-11-30' GROUP BY nombre;
+-- REP-01 · RF-REP-01: afluencia de visitantes por hito y ruta. Una fila por cada
+-- paso por un hito o recorrido de una ruta. visitante_extranjero repite el
+-- documento solo si el país de origen no es Venezuela: así se cuentan aparte.
+-- Las rutas no tienen parroquia ni categoría de hito.
+-- Uso: SELECT estado, municipio, parroquia, tipo, nombre, tipo_ruta, categorias, COUNT(*) AS visitas,
+--             COUNT(DISTINCT visitante) AS visitantes_distintos,
+--             COUNT(DISTINCT visitante_extranjero) * 100.0 / COUNT(DISTINCT visitante) AS porcentaje_extranjeros,
+--             fn_dia_mayor_afluencia(tipo, estado, municipio, parroquia, nombre,
+--                                    '2026-11-01', '2026-11-30') AS dia_mayor_afluencia
+--        FROM vr01_afluencia
+--       WHERE fecha BETWEEN '2026-11-01' AND '2026-11-30' AND estado = 'Falcón'
+--       GROUP BY estado, municipio, parroquia, tipo, nombre, tipo_ruta, categorias
+--       ORDER BY estado, municipio, visitas DESC;
+-- Otros parámetros: municipio, parroquia, tipo_ruta = 'Fija' y la categoría con
+--       '; ' || categorias || ';' LIKE '%; histórico;%'
 -- Autor: Carlota
 CREATE VIEW vr01_afluencia AS
-SELECT 'Hito' AS tipo, hito_estado AS estado, hito_municipio AS municipio, hito_nombre AS nombre,
-       CAST(fecha_hora AS DATE) AS fecha, COUNT(*) AS visitas,   -- excepción: CAST a DATE para agrupar por día
-       COUNT(DISTINCT tipo_doc_visitante || ' ' || num_doc_visitante) AS visitantes_distintos
-  FROM registra_fecha_hora
- GROUP BY hito_estado, hito_municipio, hito_nombre, CAST(fecha_hora AS DATE)   -- excepción: CAST a DATE para agrupar por día
+SELECT 'Hito' AS tipo, r.hito_estado AS estado, r.hito_municipio AS municipio, r.hito_parroquia AS parroquia,
+       r.hito_nombre AS nombre, NULL AS tipo_ruta,
+       fn_categorias_hito(r.hito_estado, r.hito_municipio, r.hito_parroquia, r.hito_nombre) AS categorias,
+       CAST(r.fecha_hora AS DATE) AS fecha, fn_dia_semana(r.fecha_hora) AS dia_semana,   -- excepción: CAST a DATE para filtrar por día
+       r.tipo_doc_visitante || ' ' || r.num_doc_visitante AS visitante,
+       x.tipo_documento || ' ' || x.numero_documento AS visitante_extranjero
+  FROM registra_fecha_hora r
+  LEFT JOIN visitante x
+    ON x.tipo_documento = r.tipo_doc_visitante AND x.numero_documento = r.num_doc_visitante
+   AND x.pais_origen <> 'Venezuela'
 UNION ALL
-SELECT 'Ruta', ruta_estado, ruta_municipio, ruta_nombre,
-       CAST(fecha_hora AS DATE), COUNT(*),   -- excepción: CAST a DATE para agrupar por día
-       COUNT(DISTINCT tipo_doc_visitante || ' ' || num_doc_visitante)
-  FROM realiza_fecha_hora
- GROUP BY ruta_estado, ruta_municipio, ruta_nombre, CAST(fecha_hora AS DATE)   -- excepción: CAST a DATE para agrupar por día
- ORDER BY 1, 5 DESC, 4;
+SELECT 'Ruta', r.ruta_estado, r.ruta_municipio, NULL, r.ruta_nombre, t.tipo, NULL,
+       CAST(r.fecha_hora AS DATE), fn_dia_semana(r.fecha_hora),   -- excepción: CAST a DATE para filtrar por día
+       r.tipo_doc_visitante || ' ' || r.num_doc_visitante,
+       x.tipo_documento || ' ' || x.numero_documento
+  FROM realiza_fecha_hora r
+  JOIN va_ruta t ON t.estado = r.ruta_estado AND t.municipio = r.ruta_municipio AND t.nombre = r.ruta_nombre
+  LEFT JOIN visitante x
+    ON x.tipo_documento = r.tipo_doc_visitante AND x.numero_documento = r.num_doc_visitante
+   AND x.pais_origen <> 'Venezuela';
 
--- REP-02 · RF-REP-02: estado de conservación de los hitos de cada municipio e
--- hitos con incidencias vigentes.
+-- REP-02 · RF-REP-02: estado de conservación, una fila por hito. Los eventos
+-- afectados son los que no han terminado, si el hito tiene una incidencia activa o
+-- no está disponible.
+-- Uso: SELECT * FROM vr02_conservacion_hitos
+--       WHERE estado_operativo = 'disponible' AND estado = 'Zulia'
+--         AND '; ' || categorias || ';' LIKE '%; religioso;%'
+--       ORDER BY estado_operativo, incidencias_critico DESC;
+-- Severidad mínima: 'crítico' es incidencias_critico > 0; 'medio' es
+--       incidencias_medio + incidencias_critico > 0; 'bajo' suma las tres.
 -- Autor: Mauricio
 CREATE VIEW vr02_conservacion_hitos AS
-SELECT h.nombre_estado AS estado, h.nombre_municipio AS municipio, COUNT(*) AS total_hitos,
-       (SELECT COUNT(*) FROM hito x
-         WHERE x.nombre_estado = h.nombre_estado AND x.nombre_municipio = h.nombre_municipio
-           AND x.estado_operativo = 'disponible') AS disponibles,
-       (SELECT COUNT(*) FROM hito x
-         WHERE x.nombre_estado = h.nombre_estado AND x.nombre_municipio = h.nombre_municipio
-           AND x.estado_operativo = 'en restauración') AS en_restauracion,
-       (SELECT COUNT(*) FROM hito x
-         WHERE x.nombre_estado = h.nombre_estado AND x.nombre_municipio = h.nombre_municipio
-           AND x.estado_operativo = 'clausurado temporalmente') AS clausurados,
-       (SELECT COUNT(*) FROM hito x
-         WHERE x.nombre_estado = h.nombre_estado AND x.nombre_municipio = h.nombre_municipio
-           AND EXISTS (SELECT 1 FROM v_incidencia_vigente i
-                        WHERE i.hito_estado = x.nombre_estado AND i.hito_municipio = x.nombre_municipio
-                          AND i.hito_parroquia = x.nombre_parroquia
-                          AND i.hito_nombre = x.nombre)) AS con_incidencia_activa
+SELECT h.nombre AS hito, h.nombre_parroquia AS parroquia, h.nombre_municipio AS municipio, h.nombre_estado AS estado,
+       fn_categorias_hito(h.nombre_estado, h.nombre_municipio, h.nombre_parroquia, h.nombre) AS categorias,
+       h.estado_operativo,
+       (SELECT COUNT(*) FROM v_incidencia_vigente i
+         WHERE i.hito_estado = h.nombre_estado AND i.hito_municipio = h.nombre_municipio
+           AND i.hito_parroquia = h.nombre_parroquia AND i.hito_nombre = h.nombre
+           AND i.severidad = 'bajo') AS incidencias_bajo,
+       (SELECT COUNT(*) FROM v_incidencia_vigente i
+         WHERE i.hito_estado = h.nombre_estado AND i.hito_municipio = h.nombre_municipio
+           AND i.hito_parroquia = h.nombre_parroquia AND i.hito_nombre = h.nombre
+           AND i.severidad = 'medio') AS incidencias_medio,
+       (SELECT COUNT(*) FROM v_incidencia_vigente i
+         WHERE i.hito_estado = h.nombre_estado AND i.hito_municipio = h.nombre_municipio
+           AND i.hito_parroquia = h.nombre_parroquia AND i.hito_nombre = h.nombre
+           AND i.severidad = 'crítico') AS incidencias_critico,
+       (SELECT MIN(i.fecha_hora_deteccion) FROM v_incidencia_vigente i
+         WHERE i.hito_estado = h.nombre_estado AND i.hito_municipio = h.nombre_municipio
+           AND i.hito_parroquia = h.nombre_parroquia AND i.hito_nombre = h.nombre) AS incidencia_mas_antigua,
+       fn_eventos_afectados(h.nombre_estado, h.nombre_municipio, h.nombre_parroquia, h.nombre) AS eventos_afectados
   FROM hito h
- GROUP BY h.nombre_estado, h.nombre_municipio
- ORDER BY h.nombre_estado, h.nombre_municipio;
+ ORDER BY h.estado_operativo, incidencias_critico DESC, h.nombre;
 
--- REP-03 · RF-REP-03: demanda de servicios medida en credenciales, con
--- beneficiarios y monto abonado.
--- Uso: SELECT * FROM vr03_demanda_servicios WHERE rif = 'J-30678943-2';
+-- REP-03 · RF-REP-03: demanda de hitos y servicios. Una fila por credencial;
+-- canjeada, cancelada y vencida valen 1 o 0 para sumarlas. «Emitidas» son todas las
+-- credenciales, sin importar su estado actual. Las rutas de un servicio son las de
+-- las experiencias que lo integran.
+-- Uso: SELECT tipo, nombre, parroquia, municipio, estado, comercio, tipologia, rutas, COUNT(*) AS emitidas,
+--             SUM(canjeada) AS canjeadas, SUM(cancelada) AS canceladas, SUM(vencida) AS vencidas,
+--             SUM(cantidad_beneficiarios) AS beneficiarios, SUM(monto_abonado) AS monto_abonado,
+--             SUM(canjeada) * 100.0 / COUNT(*) AS tasa_canje
+--        FROM vr03_demanda_servicios
+--       WHERE fecha_visita BETWEEN '2026-11-01' AND '2026-11-30'
+--       GROUP BY tipo, nombre, parroquia, municipio, estado, rif_comercio, comercio, tipologia, rutas
+--       ORDER BY beneficiarios DESC;
+-- Otros parámetros: nombre, comercio, tipologia, estado_credencial = 'canjeado' y la
+--       ruta con rutas LIKE '%Ruta Colonial de Coro (Miranda, Falcón)%'
 -- Autor: Luis
 CREATE VIEW vr03_demanda_servicios AS
-SELECT m.razon_social AS comercio, m.rif, s.nombre AS servicio, s.tipologia,
-       COUNT(c.codigo_verificacion) AS credenciales, COUNT(c.fecha_hora_canje) AS canjeadas,
-       SUM(c.cantidad_beneficiarios) AS beneficiarios, SUM(c.monto_abonado) AS monto_abonado
-  FROM servicio s
-  JOIN comercio m ON m.rif = s.rif_comercio
-  LEFT JOIN credencial c ON c.rif_comercio = s.rif_comercio AND c.nombre_servicio = s.nombre
- GROUP BY m.razon_social, m.rif, s.nombre, s.tipologia
- ORDER BY credenciales DESC, m.razon_social, s.nombre;
+SELECT 'Hito' AS tipo, c.hito_nombre AS nombre, c.hito_parroquia AS parroquia, c.hito_municipio AS municipio,
+       c.hito_estado AS estado, NULL AS rif_comercio, NULL AS comercio, NULL AS tipologia,
+       fn_rutas_hito(c.hito_estado, c.hito_municipio, c.hito_parroquia, c.hito_nombre) AS rutas,
+       c.fecha_hora_visita, CAST(c.fecha_hora_visita AS DATE) AS fecha_visita,   -- excepción: CAST a DATE para filtrar por día
+       c.estado AS estado_credencial, c.cantidad_beneficiarios, c.monto_abonado,
+       CAST(c.estado = 'canjeado' AS INTEGER) AS canjeada,   -- excepción: CAST a INTEGER para sumar
+       CAST(c.estado = 'cancelado' AS INTEGER) AS cancelada,   -- excepción: CAST a INTEGER para sumar
+       CAST(c.estado = 'vencido' AS INTEGER) AS vencida   -- excepción: CAST a INTEGER para sumar
+  FROM credencial c
+ WHERE c.hito_nombre IS NOT NULL
+UNION ALL
+SELECT 'Servicio', s.nombre, NULL, NULL, NULL, s.rif_comercio, m.razon_social, s.tipologia,
+       fn_rutas_servicio(s.rif_comercio, s.nombre),
+       c.fecha_hora_visita, CAST(c.fecha_hora_visita AS DATE),   -- excepción: CAST a DATE para filtrar por día
+       c.estado, c.cantidad_beneficiarios, c.monto_abonado,
+       CAST(c.estado = 'canjeado' AS INTEGER),   -- excepción: CAST a INTEGER para sumar
+       CAST(c.estado = 'cancelado' AS INTEGER),   -- excepción: CAST a INTEGER para sumar
+       CAST(c.estado = 'vencido' AS INTEGER)   -- excepción: CAST a INTEGER para sumar
+  FROM credencial c
+  JOIN servicio s ON s.rif_comercio = c.rif_comercio AND s.nombre = c.nombre_servicio
+  JOIN comercio m ON m.rif = s.rif_comercio;
 
--- REP-04 · RF-REP-04: incidencias por severidad y estado, en hitos y en vías, con
--- el promedio de días entre la detección y la fecha estimada de resolución.
--- Cada fila es un día de detección, para poder filtrar un rango de fechas.
--- Uso: SELECT severidad, estado, SUM(incidencias) FROM vr04_incidencias
---       WHERE fecha BETWEEN '2026-11-01' AND '2026-12-31' GROUP BY severidad, estado;
+-- Apoyo de REP-04: tipo y nombre de quien puede reportar una incidencia.
+-- Autor: Mauricio
+CREATE VIEW v_generador AS
+SELECT id_generador, 'visitante' AS tipo, primer_nombre || ' ' || primer_apellido AS nombre
+  FROM visitante
+ WHERE id_generador IS NOT NULL
+UNION ALL
+SELECT id_generador, 'guía', num_registro_turistico || ' ' || codigo_licencia
+  FROM guia
+ WHERE id_generador IS NOT NULL
+UNION ALL
+SELECT id_generador, 'institución', denominacion_oficial
+  FROM institucion
+ WHERE id_generador IS NOT NULL;
+
+-- Apoyo de REP-04: hito o vía que afecta cada incidencia.
+-- Autor: Mauricio
+CREATE VIEW v_incidencia_objeto AS
+SELECT numero_reporte, 'Hito' AS tipo, hito_nombre AS nombre, hito_municipio AS municipio, hito_estado AS estado
+  FROM incidencia
+ WHERE hito_nombre IS NOT NULL
+UNION ALL
+SELECT numero_reporte, 'Vía', via_nombre, via_municipio, via_estado
+  FROM incidencia
+ WHERE via_nombre IS NOT NULL;
+
+-- REP-04 · RF-REP-04: una fila por incidencia. Los días abiertos se cuentan hasta
+-- hoy; las resueltas no los tienen porque el modelo no guarda la fecha de cierre.
+-- El guía no tiene nombre en el modelo: se muestra su registro y su licencia.
+-- Uso: SELECT * FROM vr04_incidencias
+--       WHERE estado = 'activo' AND tipo_objeto = 'Hito' AND tipo_generador = 'institución'
+--         AND fecha_deteccion BETWEEN '2026-11-01' AND '2026-12-31';
+-- Conteo por severidad y estado:
+--      SELECT severidad, estado, COUNT(*) AS incidencias
+--        FROM vr04_incidencias
+--       WHERE fecha_deteccion BETWEEN '2026-11-01' AND '2026-12-31'
+--       GROUP BY severidad, estado
+--       ORDER BY severidad, estado;
 -- Autor: Mauricio
 CREATE VIEW vr04_incidencias AS
-SELECT severidad, estado, CAST(fecha_hora_deteccion AS DATE) AS fecha,   -- excepción: CAST a DATE para agrupar por día
-       COUNT(*) AS incidencias, COUNT(hito_nombre) AS en_hitos, COUNT(via_nombre) AS en_vias,
-       SUM(fecha_estimada_resolucion - CAST(fecha_hora_deteccion AS DATE)) AS dias_resolucion   -- excepción: CAST a DATE para restar días
-  FROM incidencia
- GROUP BY severidad, estado, CAST(fecha_hora_deteccion AS DATE)   -- excepción: CAST a DATE para agrupar por día
- ORDER BY severidad, estado, fecha;
+SELECT i.numero_reporte, i.fecha_hora_deteccion,
+       CAST(i.fecha_hora_deteccion AS DATE) AS fecha_deteccion,   -- excepción: CAST a DATE para filtrar por día
+       o.tipo AS tipo_objeto, o.nombre AS objeto, o.municipio AS objeto_municipio, o.estado AS objeto_estado,
+       g.tipo AS tipo_generador, g.nombre AS generador, i.severidad, i.estado,
+       iv.denominacion_oficial AS institucion_verifica, i.fecha_estimada_resolucion, i.fecha_prorroga,
+       i.justificacion, fn_dias_abiertos(i.fecha_hora_deteccion, i.estado) AS dias_abiertos,
+       ic.denominacion_oficial AS institucion_cierra
+  FROM incidencia i
+  JOIN v_incidencia_objeto o ON o.numero_reporte = i.numero_reporte
+  JOIN v_generador g ON g.id_generador = i.id_generador
+  LEFT JOIN institucion iv ON iv.rif_institucional = i.rif_verifica
+  LEFT JOIN institucion ic ON ic.rif_institucional = i.rif_cierra
+ ORDER BY i.severidad = 'crítico' DESC, i.severidad = 'medio' DESC, i.estado = 'resuelto',
+          fn_dias_abiertos(i.fecha_hora_deteccion, i.estado) DESC, i.numero_reporte;
 
--- REP-05 · RF-REP-05: desempeño de cada ruta: recorridos, evaluaciones,
--- promedios e incidencias vigentes en las vías que recorre.
+-- REP-05 · RF-REP-05: desempeño y calidad de rutas. Una fila por ruta y evaluación
+-- verificada (una sola fila, sin evaluación, si la ruta no tiene ninguna).
+-- Uso: SELECT ruta, municipio, estado, tipo, nivel_dificultad, recorridos,
+--             COUNT(codigo_resena) AS evaluaciones_verificadas, AVG(calificacion) AS calificacion_promedio,
+--             AVG(indice_seguridad) AS seguridad_promedio, guias_adscritos
+--        FROM vr05_desempeno_rutas
+--       WHERE fecha_emision BETWEEN '2026-11-01' AND '2026-12-31' AND tipo = 'Fija'
+--       GROUP BY ruta, municipio, estado, tipo, nivel_dificultad, recorridos, guias_adscritos
+--       ORDER BY COUNT(codigo_resena) = 0, calificacion_promedio DESC;
+-- Sin rango de fechas salen todas las rutas; con rango, solo las evaluadas en él.
 -- Autor: Carlota
 CREATE VIEW vr05_desempeno_rutas AS
-SELECT r.estado, r.municipio, r.nombre AS ruta, r.tipo, r.nivel_dificultad, r.recorridos,
-       p.evaluaciones, p.calificacion_promedio, p.seguridad_promedio,
-       (SELECT COUNT(*)
-          FROM transcurrido t
-          JOIN v_incidencia_vigente i
-            ON i.via_estado = t.via_estado AND i.via_municipio = t.via_municipio AND i.via_nombre = t.via_nombre
-         WHERE t.ruta_estado = r.estado AND t.ruta_municipio = r.municipio
-           AND t.ruta_nombre = r.nombre) AS incidencias_activas_en_vias
+SELECT r.nombre AS ruta, r.municipio, r.estado, r.tipo, r.nivel_dificultad, r.recorridos,
+       (SELECT COUNT(*) FROM adscrito_a a
+         WHERE a.ruta_estado = r.estado AND a.ruta_municipio = r.municipio
+           AND a.ruta_nombre = r.nombre) AS guias_adscritos,
+       e.codigo_resena, e.fecha_emision, e.calificacion, e.indice_seguridad
   FROM va_ruta r
-  LEFT JOIN vc04_promedio_ruta p
-    ON p.ruta_estado = r.estado AND p.ruta_municipio = r.municipio AND p.ruta_nombre = r.nombre
- ORDER BY r.recorridos DESC, r.nombre;
+  LEFT JOIN evaluacion e
+    ON e.ruta_estado = r.estado AND e.ruta_municipio = r.municipio AND e.ruta_nombre = r.nombre
+   AND e.verificacion_recorrido;
 
--- REP-06 · RF-REP-06: experiencias promocionales por comercio y guía. Una fila
--- por cada servicio integrado (o una sola si no integra servicios).
+-- REP-06 · RF-REP-06: experiencias promocionales por comercio y guía, una fila por
+-- experiencia. La calificación es el promedio de la ruta (vc04_promedio_ruta).
+-- Uso: SELECT * FROM vr06_experiencias WHERE vigencia = 'vigente' AND ruta = 'Ruta Colonial de Coro';
+-- Otros parámetros: comercio, guia_registro y guia_licencia.
 -- Autor: Luis
 CREATE VIEW vr06_experiencias AS
-SELECT c.razon_social AS comercio, e.guia_registro, e.guia_licencia, e.titulo, e.fecha_activacion,
-       e.fecha_vencimiento, e.ruta_nombre AS ruta, e.precio_total, e.porcentaje_descuento, e.cupo_maximo,
-       (SELECT COUNT(*) FROM incluye i
-         WHERE i.exp_titulo = e.titulo AND i.exp_fecha_activacion = e.fecha_activacion) AS hitos,
-       s.nombre_servicio AS servicio_integrado
+SELECT e.titulo, e.fecha_activacion, e.fecha_vencimiento,
+       fn_vigencia(e.fecha_activacion, e.fecha_vencimiento) AS vigencia,
+       e.rif_comercio, c.razon_social AS comercio, e.guia_registro, e.guia_licencia,
+       e.ruta_nombre AS ruta, e.ruta_municipio, e.ruta_estado,
+       fn_hitos_experiencia(e.titulo, e.fecha_activacion) AS hitos_incluidos,
+       fn_servicios_experiencia(e.titulo, e.fecha_activacion) AS servicios_integrados,
+       e.precio_total, e.porcentaje_descuento, e.cupo_maximo, p.calificacion_promedio
   FROM experiencia e
   JOIN comercio c ON c.rif = e.rif_comercio
-  LEFT JOIN integra s ON s.exp_titulo = e.titulo AND s.exp_fecha_activacion = e.fecha_activacion
- ORDER BY c.razon_social, e.fecha_activacion DESC, e.titulo, s.nombre_servicio;
+  LEFT JOIN vc04_promedio_ruta p
+    ON p.ruta_estado = e.ruta_estado AND p.ruta_municipio = e.ruta_municipio AND p.ruta_nombre = e.ruta_nombre
+ ORDER BY c.razon_social, e.fecha_activacion DESC, e.titulo;
 
--- Apoyo de REP-07: vías adyacentes a cada parada con su estado.
--- Autor: Carlota
-CREATE VIEW v_parada_via AS
-SELECT a.codigo_terminal, v.nombre_estado, v.nombre_municipio, v.nombre, v.estado_habilitacion
-  FROM adyacente_a a
-  JOIN via v
-    ON v.nombre_estado = a.via_estado AND v.nombre_municipio = a.via_municipio AND v.nombre = a.via_nombre;
-
--- REP-07 · RF-REP-07: disponibilidad operativa de las paradas: vías habilitadas
--- y cerradas, incidencias vigentes en esas vías y si la parada puede operar.
+-- REP-07 · RF-REP-07: disponibilidad operativa de paradas, una fila por parada y
+-- vía adyacente. habilitada_transbordo es de la parada y se repite en sus vías.
+-- Uso: SELECT * FROM vr07_disponibilidad_paradas
+--       WHERE modalidad = 'autobús' AND estado_operativo = 'activa' AND via = 'Av. Los Médanos';
+-- Por ruta (va_ruta_parada lee incluye_parada):
+--      SELECT * FROM vr07_disponibilidad_paradas
+--       WHERE codigo_terminal IN (SELECT codigo_terminal FROM va_ruta_parada
+--                                  WHERE ruta_nombre = 'Ruta Colonial de Coro');
 -- Autor: Carlota
 CREATE VIEW vr07_disponibilidad_paradas AS
 SELECT p.codigo_terminal, p.nombre AS parada, p.nombre_modalidad AS modalidad, p.estado_operativo,
-       p.hora_apertura, p.hora_cierre,
-       (SELECT COUNT(*) FROM v_parada_via v
-         WHERE v.codigo_terminal = p.codigo_terminal AND v.estado_habilitacion = 'habilitada') AS vias_habilitadas,
-       (SELECT COUNT(*) FROM v_parada_via v
-         WHERE v.codigo_terminal = p.codigo_terminal AND v.estado_habilitacion <> 'habilitada') AS vias_cerradas,
-       (SELECT COUNT(*) FROM v_parada_via v
-          JOIN v_incidencia_vigente i
-            ON i.via_estado = v.nombre_estado AND i.via_municipio = v.nombre_municipio AND i.via_nombre = v.nombre
-         WHERE v.codigo_terminal = p.codigo_terminal) AS incidencias_activas,
-       (p.estado_operativo = 'activa'
-        AND EXISTS (SELECT 1 FROM v_parada_via v
-                     WHERE v.codigo_terminal = p.codigo_terminal
-                       AND v.estado_habilitacion = 'habilitada')) AS operativa
+       p.hora_apertura, p.hora_cierre, p.frecuencia_min, p.aforo_maximo, p.adecuacion_discapacidad,
+       v.via_estado, v.via_municipio, v.via_nombre AS via, v.estado_habilitacion AS estado_via,
+       v.incidencias_vigentes AS incidencias_activas,
+       fn_parada_habilitada(p.codigo_terminal) AS habilitada_transbordo
   FROM parada p
- ORDER BY p.nombre;
+  LEFT JOIN v_parada_via v ON v.codigo_terminal = p.codigo_terminal
+ ORDER BY p.nombre_modalidad, fn_parada_habilitada(p.codigo_terminal), p.nombre, p.codigo_terminal, v.via_nombre;
 
 -- >>>>> 09_seguridad.sql
 
@@ -5562,23 +5900,34 @@ GRANT EXECUTE ON ALL ROUTINES IN SCHEMA public TO rol_administrador;   -- excepc
 -- 5. Lectura: vistas públicas para todos los actores y la aplicación
 -- -----------------------------------------------------------------------------
 GRANT SELECT
-   ON va_territorio, va_categoria, va_modalidad, va_idioma, va_hito_evento, va_hito_parada, va_anclaje,
+   ON va_territorio, va_categoria, va_modalidad, va_idioma, va_hito_evento, va_hito_parada,
       va_parada, va_via, va_via_modalidad, va_via_tridimensionalidad, va_ruta, va_ruta_hito, va_ruta_parada,
       va_ruta_via, va_ruta_modalidad, va_ruta_guia, va_guia, va_guia_idioma, va_guia_especialidad, va_comercio,
       va_servicio, va_experiencia, va_experiencia_hito, va_experiencia_servicio, va_incidencia, va_evaluacion,
       vc01_ficha_hito, vc01_horario_hito, vc02_rutas_categoria, vc03_servicios_recorrido, vc04_promedio_ruta,
-      vc04_valoraciones_ruta, vc05_anclajes_cercanos, vc06_paradas_ruta, vc07_experiencias_vigentes
+      vc04_valoraciones_ruta, vc05_anclajes, vc06_paradas_ruta, vc07_experiencias_vigentes
    TO rol_administrador, rol_institucion, rol_comercio, rol_guia, rol_visitante, rol_app;
 
--- vc03, vc05 y va_hito_parada calculan distancias con esta función, y PostgreSQL
--- la ejecuta con los permisos de quien consulta la vista.
-GRANT EXECUTE ON FUNCTION fn_distancia_km TO rol_institucion, rol_comercio, rol_guia, rol_visitante, rol_app;
+-- vc03, va_hito_parada y las consultas desde una posición calculan distancias y
+-- tiempos con estas funciones, y PostgreSQL las ejecuta con los permisos de quien
+-- consulta.
+GRANT EXECUTE ON FUNCTION fn_distancia_km, fn_minutos_traslado
+   TO rol_institucion, rol_comercio, rol_guia, rol_visitante, rol_app;
 
 -- Reportes: la institución, el rol de reportes y la aplicación.
 GRANT SELECT
    ON vr01_afluencia, vr02_conservacion_hitos, vr03_demanda_servicios, vr04_incidencias,
       vr05_desempeno_rutas, vr06_experiencias, vr07_disponibilidad_paradas
    TO rol_administrador, rol_institucion, rol_reportes, rol_app;
+
+-- Funciones que usan las vistas y las consultas «Uso» de los reportes. La cuenta de
+-- reportes lee además las paradas de cada ruta, que son un parámetro de vr07.
+GRANT EXECUTE
+   ON FUNCTION fn_dia_semana, fn_dia_mayor_afluencia, fn_categorias_hito, fn_eventos_afectados, fn_rutas_hito,
+      fn_rutas_servicio, fn_dias_abiertos, fn_vigencia, fn_hitos_experiencia, fn_servicios_experiencia,
+      fn_parada_habilitada
+   TO rol_institucion, rol_reportes, rol_app;
+GRANT SELECT ON va_ruta_parada TO rol_reportes;
 
 -- Validación de credenciales: quienes las canjean y la aplicación.
 GRANT SELECT ON vc07_credencial TO rol_administrador, rol_comercio, rol_guia, rol_app;
