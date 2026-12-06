@@ -2152,7 +2152,7 @@
           },
           guia: {
             label: "Guía / Baquiano",
-            sub: "Registro turístico (RTN)",
+            sub: "Registro turístico y licencia",
             id: "Registro turístico (RTN)",
             ph: "RNT-0000",
           },
@@ -5248,6 +5248,7 @@
       }
       ${S.role === "visitante" ? `<div class="field"><label for="l-t">Tipo de documento</label><select class="select" id="l-t">${opt("cédula de identidad", "", "Cédula de identidad")}${opt("pasaporte", "", "Pasaporte")}</select></div>` : ""}
       <div class="field"><label for="l-id">${r.id}</label><input class="input" id="l-id" placeholder="${r.ph}" autocomplete="username"><span class="hint">Tu identificador oficial es tu usuario</span></div>
+      ${S.role === "guia" ? `<div class="field"><label for="l-lic">Código de licencia</label><input class="input" id="l-lic" placeholder="LG-0000"></div>` : ""}
       <div class="field"><label for="l-pw">Contraseña</label><input class="input" type="password" id="l-pw" autocomplete="${S.loginTab === "login" ? "current" : "new"}-password" placeholder="••••••••"></div>
       <div style="display:flex;justify-content:flex-end;font-size:.76rem"><button type="button" class="btn-ghost" style="border:0;background:none;color:var(--blue-text);text-decoration:underline;cursor:pointer;font-size:.76rem" data-act="forgot">Olvidé mi contraseña</button></div>
       <button class="btn btn-primary btn-block" type="submit" style="padding:11px">${S.loginTab === "login" ? "Entrar" : "Crear cuenta y entrar"}</button>
@@ -6253,8 +6254,9 @@
           if (f.id === "login-form") {
             const id = $("#l-id"),
               pw = $("#l-pw"),
-              // El visitante se identifica con su tipo y su número de documento.
-              identificador = unir($("#l-t")?.value, id.value.trim());
+              // El visitante se identifica con su tipo y su número de documento;
+              // el guía, con su registro turístico y su licencia.
+              identificador = unir($("#l-t")?.value, id.value.trim(), $("#l-lic")?.value.trim());
             if (S.loginTab === "signup") {
               if (S.role !== "visitante") {
                 toast("Desde aquí solo se registran visitantes.", "alert");

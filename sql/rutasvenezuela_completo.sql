@@ -1105,6 +1105,11 @@ CREATE INDEX idx_credencial_visitante   -- excepción: CREATE INDEX (diseño fí
 --  con los permisos del dueño, como los «definer rights» de Oracle): el usuario
 --  de la aplicación no tiene permisos sobre las tablas.
 --  Los mensajes de error empiezan por el número de la restricción (RR-xx).
+--  Los procedimientos de varios pasos avisan del fallo en su sección EXCEPTION y
+--  vuelven a lanzar el error con RAISE: el bloque deshace lo que hizo y quien
+--  llamó recibe el mensaje original. No usan COMMIT ni ROLLBACK porque en
+--  PostgreSQL un procedimiento SECURITY DEFINER no puede terminar la transacción;
+--  la confirma o la deshace quien lo llama.
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
@@ -1417,6 +1422,10 @@ BEGIN
             p_elevacion, p_estado_operativo, p_libre_acceso);
     INSERT INTO clasificado_en (hito_estado, hito_municipio, hito_parroquia, hito_nombre, nombre_categoria)
     VALUES (p_estado, p_municipio, p_parroquia, p_nombre, p_categoria);
+EXCEPTION
+    WHEN OTHERS THEN
+        RAISE NOTICE 'sp_registrar_hito falló: %', SQLERRM;
+        RAISE;
 END $$;
 
 -- RR-08: el evento se registra con el primer hito donde se programa.
@@ -1981,6 +1990,10 @@ BEGIN
                           p_h2_estado, p_h2_municipio, p_h2_parroquia, p_h2_nombre,
                           p_via_estado, p_via_municipio, p_via_nombre, p_categoria);
     INSERT INTO fija (ruta_estado, ruta_municipio, ruta_nombre) VALUES (p_h1_estado, p_h1_municipio, p_nombre);
+EXCEPTION
+    WHEN OTHERS THEN
+        RAISE NOTICE 'sp_crear_ruta_fija falló: %', SQLERRM;
+        RAISE;
 END $$;
 
 -- RR-17 a RR-22 y RR-50: ruta dinámica armada por un visitante, con su primera
@@ -2002,6 +2015,10 @@ BEGIN
     VALUES (p_h1_estado, p_h1_municipio, p_nombre, p_tipo_doc, p_num_doc);
     INSERT INTO prefiere (ruta_estado, ruta_municipio, ruta_nombre, nombre_modalidad)
     VALUES (p_h1_estado, p_h1_municipio, p_nombre, p_modalidad);
+EXCEPTION
+    WHEN OTHERS THEN
+        RAISE NOTICE 'sp_crear_ruta_dinamica falló: %', SQLERRM;
+        RAISE;
 END $$;
 
 -- Revisa que la ruta sea una ruta dinámica del visitante que la modifica.
@@ -2247,7 +2264,8 @@ END $$;
 
 -- Inicio de sesión: compara el hash de la contraseña. El rol de la institución
 -- en la aplicación se llama «ente». El visitante se identifica con su tipo y su
--- número de documento ('pasaporte X123'): el número solo no es clave.
+-- número de documento ('pasaporte X123') y el guía con su registro turístico y
+-- su licencia ('RNT-2301 LG-9001'): ninguno de esos datos es clave por sí solo.
 -- Autor: Luis
 CREATE OR REPLACE FUNCTION fn_login(p_rol VARCHAR, p_identificador VARCHAR, p_contrasena VARCHAR)
 RETURNS BOOLEAN LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
@@ -2256,7 +2274,8 @@ BEGIN
         RETURN EXISTS (SELECT 1 FROM visitante
                         WHERE tipo_documento || ' ' || numero_documento = p_identificador AND contrasena = p_contrasena);
     ELSIF p_rol = 'guia' THEN
-        RETURN EXISTS (SELECT 1 FROM guia WHERE num_registro_turistico = p_identificador AND contrasena = p_contrasena);
+        RETURN EXISTS (SELECT 1 FROM guia
+                        WHERE num_registro_turistico || ' ' || codigo_licencia = p_identificador AND contrasena = p_contrasena);
     ELSIF p_rol = 'comercio' THEN
         RETURN EXISTS (SELECT 1 FROM comercio WHERE rif = p_identificador AND contrasena = p_contrasena);
     ELSIF p_rol = 'ente' THEN
@@ -2456,11 +2475,15 @@ END $$;
 CREATE TRIGGER trg_incluye_insertar BEFORE INSERT ON incluye
     FOR EACH ROW EXECUTE FUNCTION fn_t_incluye_insertar();
 
+-- RR-35: la credencial se canjea una única vez; una canjeada no cambia de estado.
 -- RR-36 y RR-37: la hora del canje está dentro del horario de visita del hito
 -- (según el día) o del horario de atención del comercio.
 -- Autor: Luis
 CREATE OR REPLACE FUNCTION fn_t_credencial_canje() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    IF TG_OP = 'UPDATE' AND OLD.estado = 'canjeado' AND NEW.estado <> 'canjeado' THEN   -- excepción: TG_OP porque la función atiende INSERT y UPDATE
+        RAISE EXCEPTION 'RR-35: la credencial % ya fue canjeada y no puede cambiar de estado', OLD.codigo_verificacion;
+    END IF;
     IF NEW.fecha_hora_canje IS NOT NULL AND NEW.hito_nombre IS NOT NULL
        AND NOT fn_hito_renombrado(OLD.hito_estado, OLD.hito_municipio, OLD.hito_parroquia, OLD.hito_nombre)
        AND NOT EXISTS (SELECT 1 FROM horario_visita
@@ -2561,6 +2584,10 @@ BEGIN
         INSERT INTO integra (exp_titulo, exp_fecha_activacion, rif_comercio, nombre_servicio)
         VALUES (p_titulo, p_fecha_activacion, p_servicio_rif, p_servicio_nombre);
     END IF;
+EXCEPTION
+    WHEN OTHERS THEN
+        RAISE NOTICE 'sp_crear_experiencia falló: %', SQLERRM;
+        RAISE;
 END $$;
 
 -- Autor: Luis
@@ -2616,6 +2643,7 @@ END $$;
 -- Reserva de una experiencia: emite la credencial del primer hito (o del primer
 -- servicio) de la experiencia, con monto = precio × (1 − descuento / 100) ×
 -- beneficiarios. Valida el comercio de la experiencia o, si no valida, su guía.
+-- El grupo no supera el cupo máximo y la visita cae dentro de la vigencia.
 -- Autor: Luis
 CREATE OR REPLACE PROCEDURE sp_emitir_credencial_experiencia(p_tipo_doc VARCHAR, p_num_doc VARCHAR,
                                                              p_titulo VARCHAR, p_fecha_activacion DATE,
@@ -2631,6 +2659,10 @@ BEGIN
     SELECT * INTO v_exp FROM experiencia WHERE titulo = p_titulo AND fecha_activacion = p_fecha_activacion;
     IF v_exp.titulo IS NULL THEN
         RAISE EXCEPTION 'La experiencia % no existe', p_titulo;
+    ELSIF p_beneficiarios > v_exp.cupo_maximo THEN
+        RAISE EXCEPTION 'La experiencia % admite un máximo de % participantes por grupo', p_titulo, v_exp.cupo_maximo;
+    ELSIF p_fecha_visita < v_exp.fecha_activacion OR p_fecha_visita > v_exp.fecha_vencimiento THEN
+        RAISE EXCEPTION 'La visita (%) está fuera de la vigencia de la experiencia %', p_fecha_visita, p_titulo;
     END IF;
     SELECT id_validador INTO v_validador FROM comercio WHERE rif = v_exp.rif_comercio;
     IF v_validador IS NULL THEN
@@ -2655,6 +2687,10 @@ BEGIN
                                   p_fecha_visita + TIME '10:00', p_beneficiarios, v_monto, v_validador);
         RETURN;
     END LOOP;
+EXCEPTION
+    WHEN OTHERS THEN
+        RAISE NOTICE 'sp_emitir_credencial_experiencia falló: %', SQLERRM;
+        RAISE;
 END $$;
 
 -- Solo el titular cancela su credencial, y solo si está emitida.
@@ -2813,6 +2849,10 @@ BEGIN
             p_severidad, v_generador, p_hito_estado, p_hito_municipio, p_hito_parroquia, p_hito_nombre,
             p_via_estado, p_via_municipio, p_via_nombre, p_inicio_latitud, p_inicio_longitud,
             p_fin_latitud, p_fin_longitud, v_verifica);
+EXCEPTION
+    WHEN OTHERS THEN
+        RAISE NOTICE 'sp_reportar_incidencia falló: %', SQLERRM;
+        RAISE;
 END $$;
 
 -- Lee el estado de una incidencia y exige el estado esperado.
@@ -2989,6 +3029,10 @@ BEGIN
     VALUES ('RES-' || fn_cuatro_cifras(v_numero), p_calificacion, p_seguridad, CURRENT_DATE, p_opinion,   -- excepción: CURRENT_DATE como fecha de emisión
             p_tipo_doc, p_num_doc, p_ruta_estado, p_ruta_municipio, p_ruta_nombre,
             p_hito_estado, p_hito_municipio, p_hito_parroquia, p_hito_nombre);
+EXCEPTION
+    WHEN OTHERS THEN
+        RAISE NOTICE 'sp_registrar_evaluacion falló: %', SQLERRM;
+        RAISE;
 END $$;
 
 -- >>>>> 06_insert.sql
@@ -3004,8 +3048,10 @@ END $$;
 --    5. Oferta y acceso (Luis)
 --    6. Historial de recorridos (Carlota), pasos e incidencias (Mauricio)
 --    7. Evaluaciones (Luis)
---  Los identificadores de generador, validador e incidencia se escriben a mano
---  fecha estimada de resolución en febrero de 2027.
+--  Los identificadores de generador, validador e incidencia se escriben a mano.
+--  Las incidencias activas vencen entre febrero y abril de 2027 (contando su
+--  prórroga), porque RR-44 no admite una activa con la fecha límite pasada.
+--  El guía inicia sesión con su registro y su licencia (RNT-2301 LG-9001).
 --  Contraseña de todas las cuentas de prueba: Prueba2026. Se guarda como
 --  'sha256$' seguido del SHA-256 en hexadecimal de esa contraseña.
 --  Los elementos de cada ruta (hitos y paradas) se insertan uno por uno en el
@@ -3026,7 +3072,11 @@ INSERT INTO estado (nombre) VALUES
     ('Bolívar'),
     ('Sucre'),
     ('Zulia'),
-    ('Nueva Esparta');
+    ('Nueva Esparta'),
+    ('Lara'),
+    ('Carabobo'),
+    ('Aragua'),
+    ('Trujillo');
 
 -- Autor: Mauricio · RR-01, RR-02
 INSERT INTO municipio (nombre_estado, nombre) VALUES
@@ -3053,7 +3103,14 @@ INSERT INTO municipio (nombre_estado, nombre) VALUES
     ('Zulia', 'Lagunillas'),
     ('Nueva Esparta', 'Arismendi'),
     ('Nueva Esparta', 'Maneiro'),
-    ('Nueva Esparta', 'García');
+    ('Nueva Esparta', 'García'),
+    ('Lara', 'Iribarren'),
+    ('Carabobo', 'Valencia'),
+    ('Carabobo', 'Libertador'),
+    ('Carabobo', 'Puerto Cabello'),
+    ('Aragua', 'Girardot'),
+    ('Aragua', 'Tovar'),
+    ('Trujillo', 'Trujillo');
 
 -- Autor: Mauricio · RR-02
 INSERT INTO parroquia (nombre_estado, nombre_municipio, nombre) VALUES
@@ -3102,7 +3159,18 @@ INSERT INTO parroquia (nombre_estado, nombre_municipio, nombre) VALUES
     ('Zulia', 'Lagunillas', 'Alonso de Ojeda'),
     ('Nueva Esparta', 'Arismendi', 'La Asunción'),
     ('Nueva Esparta', 'Maneiro', 'Pampatar'),
-    ('Nueva Esparta', 'García', 'El Valle del Espíritu Santo');
+    ('Nueva Esparta', 'García', 'El Valle del Espíritu Santo'),
+    ('Lara', 'Iribarren', 'Catedral'),
+    ('Lara', 'Iribarren', 'Concepción'),
+    ('Lara', 'Iribarren', 'Santa Rosa'),
+    ('Carabobo', 'Valencia', 'Catedral'),
+    ('Carabobo', 'Valencia', 'San José'),
+    ('Carabobo', 'Libertador', 'Tocuyito'),
+    ('Carabobo', 'Puerto Cabello', 'Fraternidad'),
+    ('Aragua', 'Girardot', 'Las Delicias'),
+    ('Aragua', 'Tovar', 'Colonia Tovar'),
+    ('Trujillo', 'Trujillo', 'Matriz'),
+    ('Trujillo', 'Trujillo', 'Cristóbal Mendoza');
 
 COMMIT;
 
@@ -3121,19 +3189,22 @@ INSERT INTO idioma (nombre) VALUES
     ('alemán'),
     ('japonés'),
     ('pemón'),
-    ('wayuunaiki');
+    ('wayuunaiki'),
+    ('mandarín'),
+    ('neerlandés');
 
 -- Autor: Luis · RR-28
 INSERT INTO generador (id_generador) VALUES
     (1), (2), (3), (4), (5), (6), (7), (8), (9), (10),
     (11), (12), (13), (14), (15), (16), (17), (18), (19), (20),
     (21), (22), (23), (24), (25), (26), (27), (28), (29), (30),
-    (31), (32);
+    (31), (32), (33), (34), (35), (36), (37), (38), (39), (40);
 
 -- Autor: Luis · RR-29
 INSERT INTO validador (id_validador) VALUES
     (1), (2), (3), (4), (5), (6), (7), (8), (9), (10),
-    (11), (12), (13), (14), (15), (16), (17), (18);
+    (11), (12), (13), (14), (15), (16), (17), (18), (19), (20),
+    (21), (22), (23), (24), (25), (26), (27);
 
 -- Autor: Luis · RR-28, RR-51 (contraseña guardada como hash)
 INSERT INTO visitante (tipo_documento, numero_documento, primer_nombre, segundo_nombre, primer_apellido, segundo_apellido, pais_origen, telefono_emergencia, grupo_sanguineo, contrasena, idioma_nativo, id_generador) VALUES
@@ -3160,7 +3231,16 @@ INSERT INTO visitante (tipo_documento, numero_documento, primer_nombre, segundo_
 INSERT INTO visitante_accesibilidad (tipo_documento, numero_documento, accesibilidad) VALUES
     ('cédula de identidad', 'V-25678901', 'movilidad reducida'),
     ('cédula de identidad', 'V-27345123', 'discapacidad visual'),
-    ('cédula de identidad', 'V-26543210', 'discapacidad auditiva');
+    ('cédula de identidad', 'V-26543210', 'discapacidad auditiva'),
+    ('cédula de identidad', 'V-25678901', 'silla de ruedas'),
+    ('cédula de identidad', 'V-14789456', 'movilidad reducida'),
+    ('cédula de identidad', 'V-19876543', 'dieta sin gluten'),
+    ('cédula de identidad', 'V-24012345', 'discapacidad auditiva'),
+    ('cédula de identidad', 'V-17321098', 'movilidad reducida'),
+    ('pasaporte', 'P-BR8821345', 'discapacidad visual'),
+    ('pasaporte', 'P-US5512398', 'dieta vegetariana'),
+    ('pasaporte', 'P-FR2209876', 'alergia alimentaria'),
+    ('pasaporte', 'P-DE3390876', 'movilidad reducida');
 
 -- Autor: Luis · RR-28, RR-29
 INSERT INTO guia (num_registro_turistico, codigo_licencia, acreditacion, anios_trayectoria, tarifa_horaria, zona_asignada, contrasena, id_generador, id_validador) VALUES
@@ -3171,7 +3251,11 @@ INSERT INTO guia (num_registro_turistico, codigo_licencia, acreditacion, anios_t
     ('RNT-2520', 'LG-9020', 'Guía de turismo patrimonial', 9, 650.0, 'Falcón', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 23, 5),
     ('RNT-2630', 'LG-9030', 'Guía de turismo histórico', 11, 700.0, 'Bolívar', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 24, 6),
     ('RNT-2740', 'LG-9040', 'Guía de turismo histórico', 7, 650.0, 'Sucre', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 25, 7),
-    ('RNT-2850', 'LG-9050', 'Guía de turismo urbano', 6, 600.0, 'Zulia', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 26, 8);
+    ('RNT-2850', 'LG-9050', 'Guía de turismo urbano', 6, 600.0, 'Zulia', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 26, 8),
+    ('RNT-2960', 'LG-9060', 'Guía de turismo religioso', 9, 600.0, 'Lara', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 33, 19),
+    ('RNT-3070', 'LG-9070', 'Guía de turismo histórico', 13, 700.0, 'Carabobo', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 34, 20),
+    ('RNT-3180', 'LG-9080', 'Guía de ecoturismo', 5, 650.0, 'Aragua', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 35, 21),
+    ('RNT-3290', 'LG-9090', 'Guía de turismo patrimonial', 16, 600.0, 'Trujillo', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 36, 22);
 
 -- Autor: Luis
 INSERT INTO guia_especialidad (guia_registro, guia_licencia, especialidad) VALUES
@@ -3188,7 +3272,13 @@ INSERT INTO guia_especialidad (guia_registro, guia_licencia, especialidad) VALUE
     ('RNT-2630', 'LG-9030', 'historia de la independencia'),
     ('RNT-2740', 'LG-9040', 'fortificaciones coloniales'),
     ('RNT-2850', 'LG-9050', 'historia del Zulia'),
-    ('RNT-2850', 'LG-9050', 'gastronomía');
+    ('RNT-2850', 'LG-9050', 'gastronomía'),
+    ('RNT-2960', 'LG-9060', 'patrimonio religioso'),
+    ('RNT-2960', 'LG-9060', 'música larense'),
+    ('RNT-3070', 'LG-9070', 'historia de la independencia'),
+    ('RNT-3180', 'LG-9080', 'senderismo'),
+    ('RNT-3180', 'LG-9080', 'herencia alemana'),
+    ('RNT-3290', 'LG-9090', 'arquitectura colonial');
 
 -- Autor: Luis · RR-27
 INSERT INTO domina (guia_registro, guia_licencia, nombre_idioma) VALUES
@@ -3209,7 +3299,15 @@ INSERT INTO domina (guia_registro, guia_licencia, nombre_idioma) VALUES
     ('RNT-2740', 'LG-9040', 'italiano'),
     ('RNT-2850', 'LG-9050', 'español'),
     ('RNT-2850', 'LG-9050', 'inglés'),
-    ('RNT-2850', 'LG-9050', 'wayuunaiki');
+    ('RNT-2850', 'LG-9050', 'wayuunaiki'),
+    ('RNT-2960', 'LG-9060', 'español'),
+    ('RNT-2960', 'LG-9060', 'italiano'),
+    ('RNT-3070', 'LG-9070', 'español'),
+    ('RNT-3070', 'LG-9070', 'inglés'),
+    ('RNT-3180', 'LG-9080', 'español'),
+    ('RNT-3180', 'LG-9080', 'alemán'),
+    ('RNT-3290', 'LG-9090', 'español'),
+    ('RNT-3290', 'LG-9090', 'mandarín');
 
 -- Autor: Luis · RR-05, RR-25, RR-29, RR-37
 INSERT INTO comercio (rif, razon_social, categoria_comercial, aforo, permiso_sanitario, latitud, longitud, elevacion, hora_apertura, hora_cierre, cuenta_bancaria, contrasena, id_validador) VALUES
@@ -3222,7 +3320,12 @@ INSERT INTO comercio (rif, razon_social, categoria_comercial, aforo, permiso_san
     ('J-31012387-6', 'Lancha Taxi Morrocoy, C.A.', 'transporte acuático', 60, 'PS-FAL-1357', 10.793, -68.317, 1, '07:00', '17:00', '01340123450072345678', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 15),
     ('J-31123498-7', 'Casa del Maracucho, C.A.', 'restaurante', 70, 'PS-ZUL-1468', 10.641, -71.6125, 6, '10:00', '22:00', '01340123450082345678', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 16),
     ('J-31234509-8', 'Margarita Patrimonio Tours, C.A.', 'operador turístico', 45, 'PS-NES-1579', 11.03, -63.862, 100, '08:00', '18:00', '01340123450092345678', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 17),
-    ('J-31345610-9', 'Gran Sabana Expediciones, C.A.', 'operador turístico', 35, 'PS-BOL-1680', 4.6, -61.11, 910, '06:00', '18:00', '01340123450102345678', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 18);
+    ('J-31345610-9', 'Gran Sabana Expediciones, C.A.', 'operador turístico', 35, 'PS-BOL-1680', 4.6, -61.11, 910, '06:00', '18:00', '01340123450102345678', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 18),
+    ('J-31456721-0', 'Posada Jardines de la Colonia, C.A.', 'alojamiento', 36, 'PS-ARA-1791', 10.4101, -67.2886, 1790, '00:00', '23:59', '01340123450112345678', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 23),
+    ('J-31567832-1', 'Sabores de Lara, C.A.', 'restaurante', 90, 'PS-LAR-1802', 10.0668, -69.3179, 565, '10:00', '22:00', '01340123450122345678', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 24),
+    ('J-31678943-2', 'Valencia Histórica Tours, C.A.', 'operador turístico', 40, 'PS-CAR-1913', 10.1801, -68.0035, 480, '08:00', '18:00', '01340123450132345678', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 25),
+    ('J-31789054-3', 'Dulcería Trujillana, C.A.', 'artesanía y gastronomía', 20, 'PS-TRU-2024', 9.3665, -70.4336, 800, '08:00', '18:00', '01340123450142345678', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 26),
+    ('J-31890165-4', 'Choroní Aventura, C.A.', 'operador turístico', 30, 'PS-ARA-2135', 10.2905, -67.6028, 460, '06:00', '18:00', '01340123450152345678', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 27);
 
 -- Autor: Luis · RR-26, RR-28
 INSERT INTO institucion (rif_institucional, denominacion_oficial, nivel_territorial, enlace_primer_nombre, enlace_segundo_nombre, enlace_primer_apellido, enlace_segundo_apellido, decreto_adscripcion, contrasena, id_generador) VALUES
@@ -3231,7 +3334,11 @@ INSERT INTO institucion (rif_institucional, denominacion_oficial, nivel_territor
     ('G-20000303-2', 'Instituto Nacional de Parques', 'nacional', 'Ana', 'Lucía', 'Barrios', NULL, 'Decreto 3.456 G.O. 36.292', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 29),
     ('G-20000404-3', 'Alcaldía del Municipio Libertador (Mérida)', 'municipal', 'Pedro', NULL, 'Ramos', 'Uzcátegui', 'Gaceta Municipal 2024-17', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 30),
     ('G-20000505-4', 'Gobernación del Estado Falcón', 'estadal', 'Marisol', NULL, 'Medina', 'Chirino', 'Gaceta del Estado 2025-03', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 31),
-    ('G-20000606-5', 'Instituto de Vialidad y Mantenimiento del Zulia', 'estadal', 'Oswaldo', 'José', 'Parra', 'Finol', 'Gaceta del Estado 2024-41', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 32);
+    ('G-20000606-5', 'Instituto de Vialidad y Mantenimiento del Zulia', 'estadal', 'Oswaldo', 'José', 'Parra', 'Finol', 'Gaceta del Estado 2024-41', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 32),
+    ('G-20000707-6', 'Alcaldía del Municipio Iribarren', 'municipal', 'Carmen', 'Elena', 'Yépez', 'Colmenárez', 'Gaceta Municipal 2025-08', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 37),
+    ('G-20000808-7', 'Gobernación del Estado Carabobo', 'estadal', 'Rafael', NULL, 'Guevara', 'Lugo', 'Gaceta del Estado 2024-22', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 38),
+    ('G-20000909-8', 'Alcaldía del Municipio Tovar', 'municipal', 'Klaus', NULL, 'Breidenbach', NULL, 'Gaceta Municipal 2025-02', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 39),
+    ('G-20001010-9', 'Corporación Trujillana de Turismo', 'estadal', 'Nelly', 'Josefina', 'Briceño', 'Araujo', 'Gaceta del Estado 2023-35', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 40);
 
 -- Autor: Luis
 INSERT INTO servicio (rif_comercio, nombre, tipologia) VALUES
@@ -3251,7 +3358,16 @@ INSERT INTO servicio (rif_comercio, nombre, tipologia) VALUES
     ('J-31234509-8', 'Traslado entre castillos', 'transporte especializado'),
     ('J-31234509-8', 'Entrada a recinto del Castillo', 'entrada a recinto pagado'),
     ('J-31345610-9', 'Expedición a Quebrada de Jaspe', 'actividad'),
-    ('J-31345610-9', 'Traslado en 4x4', 'transporte especializado');
+    ('J-31345610-9', 'Traslado en 4x4', 'transporte especializado'),
+    ('J-31456721-0', 'Alojamiento con desayuno', 'alojamiento'),
+    ('J-31456721-0', 'Paseo a caballo', 'actividad'),
+    ('J-31567832-1', 'Menú larense', 'gastronomía'),
+    ('J-31567832-1', 'Degustación de cocuy', 'gastronomía'),
+    ('J-31678943-2', 'Traslado al Campo de Carabobo', 'transporte especializado'),
+    ('J-31678943-2', 'Recorrido nocturno por Valencia', 'actividad'),
+    ('J-31789054-3', 'Taller de dulcería criolla', 'actividad'),
+    ('J-31890165-4', 'Traslado a Choroní', 'transporte especializado'),
+    ('J-31890165-4', 'Equipo de senderismo', 'alquiler');
 
 COMMIT;
 
@@ -3270,7 +3386,9 @@ INSERT INTO categoria (nombre) VALUES
     ('aventura'),
     ('arquitectura'),
     ('urbano'),
-    ('gastronómico');
+    ('gastronómico'),
+    ('monumento'),
+    ('playa');
 
 -- Autor: Mauricio · RR-03, RR-05, RR-07
 INSERT INTO hito (nombre_estado, nombre_municipio, nombre_parroquia, nombre, latitud, longitud, elevacion, estado_operativo, libre_acceso) VALUES
@@ -3319,7 +3437,19 @@ INSERT INTO hito (nombre_estado, nombre_municipio, nombre_parroquia, nombre, lat
     ('Nueva Esparta', 'Arismendi', 'La Asunción', 'Castillo de Santa Rosa de la Eminencia', 11.0319, -63.8632, 100, 'disponible', FALSE),
     ('Nueva Esparta', 'Arismendi', 'La Asunción', 'Catedral de La Asunción', 11.0308, -63.8625, 100, 'disponible', FALSE),
     ('Nueva Esparta', 'Maneiro', 'Pampatar', 'Castillo San Carlos de Borromeo', 10.996, -63.796, 3, 'disponible', FALSE),
-    ('Nueva Esparta', 'García', 'El Valle del Espíritu Santo', 'Basílica Menor Nuestra Señora del Valle', 11.0045, -63.88, 40, 'disponible', FALSE);
+    ('Nueva Esparta', 'García', 'El Valle del Espíritu Santo', 'Basílica Menor Nuestra Señora del Valle', 11.0045, -63.88, 40, 'disponible', FALSE),
+    ('Lara', 'Iribarren', 'Catedral', 'Catedral de Barquisimeto', 10.0671, -69.3183, 566, 'disponible', FALSE),
+    ('Lara', 'Iribarren', 'Concepción', 'Obelisco de Barquisimeto', 10.0716, -69.3477, 590, 'disponible', TRUE),
+    ('Lara', 'Iribarren', 'Santa Rosa', 'Santuario de la Divina Pastora', 10.0868, -69.2812, 540, 'disponible', FALSE),
+    ('Carabobo', 'Valencia', 'Catedral', 'Plaza Bolívar de Valencia', 10.1806, -68.0039, 480, 'disponible', TRUE),
+    ('Carabobo', 'Valencia', 'Catedral', 'Casa Páez', 10.1794, -68.0031, 480, 'disponible', FALSE),
+    ('Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo', 10.0037, -68.1661, 430, 'disponible', FALSE),
+    ('Carabobo', 'Puerto Cabello', 'Fraternidad', 'Fortín Solano', 10.4639, -68.0182, 160, 'en restauración', FALSE),
+    ('Aragua', 'Girardot', 'Las Delicias', 'Parque Nacional Henri Pittier', 10.3492, -67.6846, 1130, 'disponible', FALSE),
+    ('Aragua', 'Tovar', 'Colonia Tovar', 'Casco de la Colonia Tovar', 10.4097, -67.2892, 1800, 'disponible', TRUE),
+    ('Aragua', 'Tovar', 'Colonia Tovar', 'Iglesia San Martín de Tours', 10.4094, -67.2896, 1800, 'disponible', FALSE),
+    ('Trujillo', 'Trujillo', 'Matriz', 'Catedral de Trujillo', 9.3667, -70.4331, 800, 'disponible', FALSE),
+    ('Trujillo', 'Trujillo', 'Cristóbal Mendoza', 'Monumento a la Virgen de la Paz', 9.3131, -70.4747, 1700, 'disponible', FALSE);
 
 -- Autor: Mauricio · RR-04
 INSERT INTO horario_visita (hito_estado, hito_municipio, hito_parroquia, hito_nombre, dia_semana, hora_apertura, hora_cierre) VALUES
@@ -3555,7 +3685,59 @@ INSERT INTO horario_visita (hito_estado, hito_municipio, hito_parroquia, hito_no
     ('Nueva Esparta', 'García', 'El Valle del Espíritu Santo', 'Basílica Menor Nuestra Señora del Valle', 'jueves', '07:00', '18:00'),
     ('Nueva Esparta', 'García', 'El Valle del Espíritu Santo', 'Basílica Menor Nuestra Señora del Valle', 'viernes', '07:00', '18:00'),
     ('Nueva Esparta', 'García', 'El Valle del Espíritu Santo', 'Basílica Menor Nuestra Señora del Valle', 'sábado', '07:00', '18:00'),
-    ('Nueva Esparta', 'García', 'El Valle del Espíritu Santo', 'Basílica Menor Nuestra Señora del Valle', 'domingo', '07:00', '18:00');
+    ('Nueva Esparta', 'García', 'El Valle del Espíritu Santo', 'Basílica Menor Nuestra Señora del Valle', 'domingo', '07:00', '18:00'),
+    ('Lara', 'Iribarren', 'Catedral', 'Catedral de Barquisimeto', 'lunes', '07:00', '18:00'),
+    ('Lara', 'Iribarren', 'Catedral', 'Catedral de Barquisimeto', 'martes', '07:00', '18:00'),
+    ('Lara', 'Iribarren', 'Catedral', 'Catedral de Barquisimeto', 'miércoles', '07:00', '18:00'),
+    ('Lara', 'Iribarren', 'Catedral', 'Catedral de Barquisimeto', 'jueves', '07:00', '18:00'),
+    ('Lara', 'Iribarren', 'Catedral', 'Catedral de Barquisimeto', 'viernes', '07:00', '18:00'),
+    ('Lara', 'Iribarren', 'Catedral', 'Catedral de Barquisimeto', 'sábado', '07:00', '18:00'),
+    ('Lara', 'Iribarren', 'Catedral', 'Catedral de Barquisimeto', 'domingo', '07:00', '18:00'),
+    ('Lara', 'Iribarren', 'Santa Rosa', 'Santuario de la Divina Pastora', 'lunes', '06:00', '18:00'),
+    ('Lara', 'Iribarren', 'Santa Rosa', 'Santuario de la Divina Pastora', 'martes', '06:00', '18:00'),
+    ('Lara', 'Iribarren', 'Santa Rosa', 'Santuario de la Divina Pastora', 'miércoles', '06:00', '18:00'),
+    ('Lara', 'Iribarren', 'Santa Rosa', 'Santuario de la Divina Pastora', 'jueves', '06:00', '18:00'),
+    ('Lara', 'Iribarren', 'Santa Rosa', 'Santuario de la Divina Pastora', 'viernes', '06:00', '18:00'),
+    ('Lara', 'Iribarren', 'Santa Rosa', 'Santuario de la Divina Pastora', 'sábado', '06:00', '18:00'),
+    ('Lara', 'Iribarren', 'Santa Rosa', 'Santuario de la Divina Pastora', 'domingo', '06:00', '18:00'),
+    ('Carabobo', 'Valencia', 'Catedral', 'Casa Páez', 'martes', '09:00', '16:00'),
+    ('Carabobo', 'Valencia', 'Catedral', 'Casa Páez', 'miércoles', '09:00', '16:00'),
+    ('Carabobo', 'Valencia', 'Catedral', 'Casa Páez', 'jueves', '09:00', '16:00'),
+    ('Carabobo', 'Valencia', 'Catedral', 'Casa Páez', 'viernes', '09:00', '16:00'),
+    ('Carabobo', 'Valencia', 'Catedral', 'Casa Páez', 'sábado', '09:00', '16:00'),
+    ('Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo', 'lunes', '08:00', '17:00'),
+    ('Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo', 'martes', '08:00', '17:00'),
+    ('Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo', 'miércoles', '08:00', '17:00'),
+    ('Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo', 'jueves', '08:00', '17:00'),
+    ('Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo', 'viernes', '08:00', '17:00'),
+    ('Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo', 'sábado', '08:00', '17:00'),
+    ('Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo', 'domingo', '08:00', '17:00'),
+    ('Aragua', 'Girardot', 'Las Delicias', 'Parque Nacional Henri Pittier', 'lunes', '07:00', '16:00'),
+    ('Aragua', 'Girardot', 'Las Delicias', 'Parque Nacional Henri Pittier', 'martes', '07:00', '16:00'),
+    ('Aragua', 'Girardot', 'Las Delicias', 'Parque Nacional Henri Pittier', 'miércoles', '07:00', '16:00'),
+    ('Aragua', 'Girardot', 'Las Delicias', 'Parque Nacional Henri Pittier', 'jueves', '07:00', '16:00'),
+    ('Aragua', 'Girardot', 'Las Delicias', 'Parque Nacional Henri Pittier', 'viernes', '07:00', '16:00'),
+    ('Aragua', 'Girardot', 'Las Delicias', 'Parque Nacional Henri Pittier', 'sábado', '07:00', '16:00'),
+    ('Aragua', 'Girardot', 'Las Delicias', 'Parque Nacional Henri Pittier', 'domingo', '07:00', '16:00'),
+    ('Aragua', 'Tovar', 'Colonia Tovar', 'Iglesia San Martín de Tours', 'martes', '09:00', '17:00'),
+    ('Aragua', 'Tovar', 'Colonia Tovar', 'Iglesia San Martín de Tours', 'miércoles', '09:00', '17:00'),
+    ('Aragua', 'Tovar', 'Colonia Tovar', 'Iglesia San Martín de Tours', 'jueves', '09:00', '17:00'),
+    ('Aragua', 'Tovar', 'Colonia Tovar', 'Iglesia San Martín de Tours', 'viernes', '09:00', '17:00'),
+    ('Aragua', 'Tovar', 'Colonia Tovar', 'Iglesia San Martín de Tours', 'sábado', '09:00', '17:00'),
+    ('Aragua', 'Tovar', 'Colonia Tovar', 'Iglesia San Martín de Tours', 'domingo', '09:00', '17:00'),
+    ('Trujillo', 'Trujillo', 'Matriz', 'Catedral de Trujillo', 'lunes', '07:00', '18:00'),
+    ('Trujillo', 'Trujillo', 'Matriz', 'Catedral de Trujillo', 'martes', '07:00', '18:00'),
+    ('Trujillo', 'Trujillo', 'Matriz', 'Catedral de Trujillo', 'miércoles', '07:00', '18:00'),
+    ('Trujillo', 'Trujillo', 'Matriz', 'Catedral de Trujillo', 'jueves', '07:00', '18:00'),
+    ('Trujillo', 'Trujillo', 'Matriz', 'Catedral de Trujillo', 'viernes', '07:00', '18:00'),
+    ('Trujillo', 'Trujillo', 'Matriz', 'Catedral de Trujillo', 'sábado', '07:00', '18:00'),
+    ('Trujillo', 'Trujillo', 'Matriz', 'Catedral de Trujillo', 'domingo', '07:00', '18:00'),
+    ('Trujillo', 'Trujillo', 'Cristóbal Mendoza', 'Monumento a la Virgen de la Paz', 'martes', '09:00', '17:00'),
+    ('Trujillo', 'Trujillo', 'Cristóbal Mendoza', 'Monumento a la Virgen de la Paz', 'miércoles', '09:00', '17:00'),
+    ('Trujillo', 'Trujillo', 'Cristóbal Mendoza', 'Monumento a la Virgen de la Paz', 'jueves', '09:00', '17:00'),
+    ('Trujillo', 'Trujillo', 'Cristóbal Mendoza', 'Monumento a la Virgen de la Paz', 'viernes', '09:00', '17:00'),
+    ('Trujillo', 'Trujillo', 'Cristóbal Mendoza', 'Monumento a la Virgen de la Paz', 'sábado', '09:00', '17:00'),
+    ('Trujillo', 'Trujillo', 'Cristóbal Mendoza', 'Monumento a la Virgen de la Paz', 'domingo', '09:00', '17:00');
 
 -- Autor: Mauricio · RR-07
 INSERT INTO clasificado_en (hito_estado, hito_municipio, hito_parroquia, hito_nombre, nombre_categoria) VALUES
@@ -3649,7 +3831,31 @@ INSERT INTO clasificado_en (hito_estado, hito_municipio, hito_parroquia, hito_no
     ('Nueva Esparta', 'Maneiro', 'Pampatar', 'Castillo San Carlos de Borromeo', 'histórico'),
     ('Nueva Esparta', 'Maneiro', 'Pampatar', 'Castillo San Carlos de Borromeo', 'arquitectura'),
     ('Nueva Esparta', 'García', 'El Valle del Espíritu Santo', 'Basílica Menor Nuestra Señora del Valle', 'religioso'),
-    ('Nueva Esparta', 'García', 'El Valle del Espíritu Santo', 'Basílica Menor Nuestra Señora del Valle', 'arquitectura');
+    ('Nueva Esparta', 'García', 'El Valle del Espíritu Santo', 'Basílica Menor Nuestra Señora del Valle', 'arquitectura'),
+    ('Lara', 'Iribarren', 'Catedral', 'Catedral de Barquisimeto', 'religioso'),
+    ('Lara', 'Iribarren', 'Catedral', 'Catedral de Barquisimeto', 'arquitectura'),
+    ('Lara', 'Iribarren', 'Concepción', 'Obelisco de Barquisimeto', 'monumento'),
+    ('Lara', 'Iribarren', 'Concepción', 'Obelisco de Barquisimeto', 'urbano'),
+    ('Lara', 'Iribarren', 'Santa Rosa', 'Santuario de la Divina Pastora', 'religioso'),
+    ('Carabobo', 'Valencia', 'Catedral', 'Plaza Bolívar de Valencia', 'histórico'),
+    ('Carabobo', 'Valencia', 'Catedral', 'Plaza Bolívar de Valencia', 'urbano'),
+    ('Carabobo', 'Valencia', 'Catedral', 'Casa Páez', 'museo'),
+    ('Carabobo', 'Valencia', 'Catedral', 'Casa Páez', 'histórico'),
+    ('Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo', 'histórico'),
+    ('Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo', 'monumento'),
+    ('Carabobo', 'Puerto Cabello', 'Fraternidad', 'Fortín Solano', 'histórico'),
+    ('Carabobo', 'Puerto Cabello', 'Fraternidad', 'Fortín Solano', 'arquitectura'),
+    ('Aragua', 'Girardot', 'Las Delicias', 'Parque Nacional Henri Pittier', 'naturaleza'),
+    ('Aragua', 'Girardot', 'Las Delicias', 'Parque Nacional Henri Pittier', 'aventura'),
+    ('Aragua', 'Tovar', 'Colonia Tovar', 'Casco de la Colonia Tovar', 'cultural'),
+    ('Aragua', 'Tovar', 'Colonia Tovar', 'Casco de la Colonia Tovar', 'gastronómico'),
+    ('Aragua', 'Tovar', 'Colonia Tovar', 'Iglesia San Martín de Tours', 'religioso'),
+    ('Aragua', 'Tovar', 'Colonia Tovar', 'Iglesia San Martín de Tours', 'arquitectura'),
+    ('Trujillo', 'Trujillo', 'Matriz', 'Catedral de Trujillo', 'religioso'),
+    ('Trujillo', 'Trujillo', 'Matriz', 'Catedral de Trujillo', 'histórico'),
+    ('Trujillo', 'Trujillo', 'Cristóbal Mendoza', 'Monumento a la Virgen de la Paz', 'monumento'),
+    ('Trujillo', 'Trujillo', 'Cristóbal Mendoza', 'Monumento a la Virgen de la Paz', 'religioso'),
+    ('Falcón', 'Silva', 'Tucacas', 'Parque Nacional Morrocoy', 'playa');
 
 -- Autor: Mauricio · RR-06
 INSERT INTO evento (nombre, fecha_inicio, fecha_fin) VALUES
@@ -3662,7 +3868,9 @@ INSERT INTO evento (nombre, fecha_inicio, fecha_fin) VALUES
     ('Fiestas de la Virgen del Valle', '2027-09-08', '2027-09-09'),
     ('Navidad en El Hatillo', '2026-12-01', '2027-01-06'),
     ('Festival de la Cultura Orinoquense', '2026-12-04', '2026-12-13'),
-    ('Noche de Museos de Cumaná', '2026-12-18', '2026-12-18');
+    ('Noche de Museos de Cumaná', '2026-12-18', '2026-12-18'),
+    ('Procesión de la Divina Pastora', '2027-01-14', '2027-01-14'),
+    ('Aniversario de la Batalla de Carabobo', '2027-06-24', '2027-06-24');
 
 -- Autor: Mauricio · RR-08
 INSERT INTO programa (hito_estado, hito_municipio, hito_parroquia, hito_nombre, nombre_evento) VALUES
@@ -3680,7 +3888,10 @@ INSERT INTO programa (hito_estado, hito_municipio, hito_parroquia, hito_nombre, 
     ('Miranda', 'El Hatillo', 'El Hatillo', 'Iglesia Santa Rosa de Lima de El Hatillo', 'Navidad en El Hatillo'),
     ('Bolívar', 'Heres', 'Catedral', 'Paseo Orinoco', 'Festival de la Cultura Orinoquense'),
     ('Bolívar', 'Heres', 'Catedral', 'Casa del Congreso de Angostura', 'Festival de la Cultura Orinoquense'),
-    ('Sucre', 'Sucre', 'Altagracia', 'Casa Natal del Mariscal Sucre', 'Noche de Museos de Cumaná');
+    ('Sucre', 'Sucre', 'Altagracia', 'Casa Natal del Mariscal Sucre', 'Noche de Museos de Cumaná'),
+    ('Lara', 'Iribarren', 'Santa Rosa', 'Santuario de la Divina Pastora', 'Procesión de la Divina Pastora'),
+    ('Lara', 'Iribarren', 'Catedral', 'Catedral de Barquisimeto', 'Procesión de la Divina Pastora'),
+    ('Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo', 'Aniversario de la Batalla de Carabobo');
 
 -- Autor: Mauricio · RR-05
 INSERT INTO anclaje (id_recurso_3d, latitud, longitud, altitud_suelo, azimut, inclinacion, rotacion, radio_activacion, escala, hito_estado, hito_municipio, hito_parroquia, hito_nombre) VALUES
@@ -3736,7 +3947,9 @@ INSERT INTO modalidad (nombre) VALUES
     ('teleférico'),
     ('lancha'),
     ('taxi'),
-    ('vehículo adaptado');
+    ('vehículo adaptado'),
+    ('caballo'),
+    ('vehículo 4x4');
 
 -- Autor: Carlota · RR-10, RR-12
 INSERT INTO via (nombre_estado, nombre_municipio, nombre, tipo_via, condicion_terreno, estado_habilitacion) VALUES
@@ -3768,7 +3981,16 @@ INSERT INTO via (nombre_estado, nombre_municipio, nombre, tipo_via, condicion_te
     ('Zulia', 'Maracaibo', 'Av. 5 de Julio', 'avenida', 'asfalto', 'habilitada'),
     ('Zulia', 'Maracaibo', 'Calle Carabobo', 'calle', 'adoquín', 'habilitada'),
     ('Nueva Esparta', 'Arismendi', 'Av. Principal de La Asunción', 'avenida', 'asfalto', 'habilitada'),
-    ('Nueva Esparta', 'Maneiro', 'Av. Principal de Pampatar', 'avenida', 'asfalto', 'habilitada');
+    ('Nueva Esparta', 'Maneiro', 'Av. Principal de Pampatar', 'avenida', 'asfalto', 'habilitada'),
+    ('Lara', 'Iribarren', 'Av. 20 de Barquisimeto', 'avenida', 'asfalto', 'habilitada'),
+    ('Lara', 'Iribarren', 'Av. Venezuela', 'avenida', 'asfalto', 'habilitada'),
+    ('Carabobo', 'Valencia', 'Av. Bolívar Norte', 'avenida', 'asfalto', 'habilitada'),
+    ('Carabobo', 'Valencia', 'Línea 1 del Metro de Valencia', 'línea de metro', 'subterráneo', 'habilitada'),
+    ('Carabobo', 'Libertador', 'Autopista Campo de Carabobo', 'autopista', 'asfalto', 'habilitada'),
+    ('Carabobo', 'Puerto Cabello', 'Autopista Valencia - Puerto Cabello', 'autopista', 'asfalto', 'habilitada'),
+    ('Aragua', 'Tovar', 'Calle Bolívar de la Colonia Tovar', 'calle', 'adoquín', 'habilitada'),
+    ('Aragua', 'Girardot', 'Carretera Maracay - Choroní', 'carretera', 'asfalto', 'habilitada'),
+    ('Trujillo', 'Trujillo', 'Av. Independencia de Trujillo', 'avenida', 'asfalto', 'habilitada');
 
 -- Autor: Carlota
 INSERT INTO via_tridimensionalidad (via_estado, via_municipio, via_nombre, tridimensionalidad) VALUES
@@ -3783,7 +4005,10 @@ INSERT INTO via_tridimensionalidad (via_estado, via_municipio, via_nombre, tridi
     ('Mérida', 'Libertador', 'Sendero Sierra Nevada', 'desnivel pronunciado'),
     ('Mérida', 'Libertador', 'Sendero Sierra Nevada', 'escalinata'),
     ('Mérida', 'Rangel', 'Carretera Trasandina', 'paso de montaña'),
-    ('Sucre', 'Sucre', 'Av. Humboldt', 'puente');
+    ('Sucre', 'Sucre', 'Av. Humboldt', 'puente'),
+    ('Lara', 'Iribarren', 'Av. Venezuela', 'paso elevado'),
+    ('Carabobo', 'Valencia', 'Línea 1 del Metro de Valencia', 'túnel'),
+    ('Carabobo', 'Puerto Cabello', 'Autopista Valencia - Puerto Cabello', 'túnel');
 
 -- Autor: Carlota · RR-12
 INSERT INTO permite (via_estado, via_municipio, via_nombre, nombre_modalidad) VALUES
@@ -3861,7 +4086,30 @@ INSERT INTO permite (via_estado, via_municipio, via_nombre, nombre_modalidad) VA
     ('Nueva Esparta', 'Arismendi', 'Av. Principal de La Asunción', 'taxi'),
     ('Nueva Esparta', 'Maneiro', 'Av. Principal de Pampatar', 'a pie'),
     ('Nueva Esparta', 'Maneiro', 'Av. Principal de Pampatar', 'autobús'),
-    ('Nueva Esparta', 'Maneiro', 'Av. Principal de Pampatar', 'taxi');
+    ('Nueva Esparta', 'Maneiro', 'Av. Principal de Pampatar', 'taxi'),
+    ('Lara', 'Iribarren', 'Av. 20 de Barquisimeto', 'a pie'),
+    ('Lara', 'Iribarren', 'Av. 20 de Barquisimeto', 'autobús'),
+    ('Lara', 'Iribarren', 'Av. 20 de Barquisimeto', 'taxi'),
+    ('Lara', 'Iribarren', 'Av. Venezuela', 'autobús'),
+    ('Lara', 'Iribarren', 'Av. Venezuela', 'taxi'),
+    ('Carabobo', 'Valencia', 'Av. Bolívar Norte', 'a pie'),
+    ('Carabobo', 'Valencia', 'Av. Bolívar Norte', 'autobús'),
+    ('Carabobo', 'Valencia', 'Av. Bolívar Norte', 'taxi'),
+    ('Carabobo', 'Valencia', 'Línea 1 del Metro de Valencia', 'metro'),
+    ('Carabobo', 'Libertador', 'Autopista Campo de Carabobo', 'autobús'),
+    ('Carabobo', 'Libertador', 'Autopista Campo de Carabobo', 'taxi'),
+    ('Carabobo', 'Puerto Cabello', 'Autopista Valencia - Puerto Cabello', 'autobús'),
+    ('Carabobo', 'Puerto Cabello', 'Autopista Valencia - Puerto Cabello', 'taxi'),
+    ('Aragua', 'Tovar', 'Calle Bolívar de la Colonia Tovar', 'a pie'),
+    ('Aragua', 'Tovar', 'Calle Bolívar de la Colonia Tovar', 'bicicleta'),
+    ('Aragua', 'Tovar', 'Calle Bolívar de la Colonia Tovar', 'caballo'),
+    ('Aragua', 'Girardot', 'Carretera Maracay - Choroní', 'autobús'),
+    ('Aragua', 'Girardot', 'Carretera Maracay - Choroní', 'vehículo 4x4'),
+    ('Trujillo', 'Trujillo', 'Av. Independencia de Trujillo', 'a pie'),
+    ('Trujillo', 'Trujillo', 'Av. Independencia de Trujillo', 'taxi'),
+    ('Trujillo', 'Trujillo', 'Av. Independencia de Trujillo', 'autobús'),
+    ('Mérida', 'Libertador', 'Sendero Sierra Nevada', 'caballo'),
+    ('Bolívar', 'Gran Sabana', 'Carretera Troncal 10', 'vehículo 4x4');
 
 -- Autor: Carlota · RR-05, RR-11, RR-13, RR-14
 INSERT INTO parada (codigo_terminal, nombre, tarifa_basica, adecuacion_discapacidad, latitud, longitud, elevacion, hora_apertura, hora_cierre, estado_operativo, frecuencia_min, aforo_maximo, techo, iluminacion, taquilla, vigilancia, estacionamiento, resguardo_bicicletas, nombre_modalidad) VALUES
@@ -3886,7 +4134,10 @@ INSERT INTO parada (codigo_terminal, nombre, tarifa_basica, adecuacion_discapaci
     ('BUS-CUM-01', 'Terminal de Pasajeros de Cumaná', 30.0, TRUE, 10.472, -64.17, 8, '05:00', '21:00', 'activa', 15, 550, TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, 'autobús'),
     ('BUS-MCB-01', 'Terminal de Pasajeros de Maracaibo', 35.0, TRUE, 10.629, -71.634, 6, '05:00', '21:00', 'activa', 10, 900, TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, 'autobús'),
     ('BUS-MCB-02', 'Parada Plaza Bolívar de Maracaibo', 20.0, FALSE, 10.6407, -71.612, 6, '06:00', '20:00', 'activa', 10, 60, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE, 'autobús'),
-    ('BUS-LAS-01', 'Terminal de La Asunción', 25.0, FALSE, 11.029, -63.864, 100, '06:00', '20:00', 'activa', 20, 150, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, 'autobús');
+    ('BUS-LAS-01', 'Terminal de La Asunción', 25.0, FALSE, 11.029, -63.864, 100, '06:00', '20:00', 'activa', 20, 150, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, 'autobús'),
+    ('BUS-BQT-01', 'Terminal de Pasajeros de Barquisimeto', 35.0, TRUE, 10.0739, -69.3122, 570, '05:00', '21:00', 'activa', 10, 600, TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, 'autobús'),
+    ('MTR-VLN-01', 'Estación Cedeño', 15.0, TRUE, 10.1745, -68.0049, 480, '06:00', '20:00', 'activa', 8, 300, TRUE, TRUE, TRUE, TRUE, FALSE, FALSE, 'metro'),
+    ('BUS-MCY-01', 'Terminal de Pasajeros de Maracay', 30.0, TRUE, 10.2369, -67.5958, 440, '05:00', '21:00', 'activa', 12, 450, TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, 'autobús');
 
 -- Autor: Carlota · RR-13
 INSERT INTO adyacente_a (codigo_terminal, via_estado, via_municipio, via_nombre) VALUES
@@ -3922,7 +4173,12 @@ INSERT INTO adyacente_a (codigo_terminal, via_estado, via_municipio, via_nombre)
     ('BUS-MCB-01', 'Zulia', 'Maracaibo', 'Av. 5 de Julio'),
     ('BUS-MCB-02', 'Zulia', 'Maracaibo', 'Calle Carabobo'),
     ('BUS-MCB-02', 'Zulia', 'Maracaibo', 'Av. 5 de Julio'),
-    ('BUS-LAS-01', 'Nueva Esparta', 'Arismendi', 'Av. Principal de La Asunción');
+    ('BUS-LAS-01', 'Nueva Esparta', 'Arismendi', 'Av. Principal de La Asunción'),
+    ('BUS-BQT-01', 'Lara', 'Iribarren', 'Av. Venezuela'),
+    ('BUS-BQT-01', 'Lara', 'Iribarren', 'Av. 20 de Barquisimeto'),
+    ('MTR-VLN-01', 'Carabobo', 'Valencia', 'Línea 1 del Metro de Valencia'),
+    ('MTR-VLN-01', 'Carabobo', 'Valencia', 'Av. Bolívar Norte'),
+    ('BUS-MCY-01', 'Aragua', 'Girardot', 'Carretera Maracay - Choroní');
 
 -- Autor: Carlota
 INSERT INTO cercana_a (codigo_terminal, hito_estado, hito_municipio, hito_parroquia, hito_nombre) VALUES
@@ -3945,7 +4201,10 @@ INSERT INTO cercana_a (codigo_terminal, hito_estado, hito_municipio, hito_parroq
     ('BUS-MCB-02', 'Zulia', 'Maracaibo', 'Bolívar', 'Catedral de Maracaibo'),
     ('BUS-MCB-02', 'Zulia', 'Maracaibo', 'Bolívar', 'Teatro Baralt'),
     ('BUS-LAS-01', 'Nueva Esparta', 'Arismendi', 'La Asunción', 'Catedral de La Asunción'),
-    ('BUS-LAS-01', 'Nueva Esparta', 'Arismendi', 'La Asunción', 'Castillo de Santa Rosa de la Eminencia');
+    ('BUS-LAS-01', 'Nueva Esparta', 'Arismendi', 'La Asunción', 'Castillo de Santa Rosa de la Eminencia'),
+    ('BUS-BQT-01', 'Lara', 'Iribarren', 'Catedral', 'Catedral de Barquisimeto'),
+    ('MTR-VLN-01', 'Carabobo', 'Valencia', 'Catedral', 'Plaza Bolívar de Valencia'),
+    ('MTR-VLN-01', 'Carabobo', 'Valencia', 'Catedral', 'Casa Páez');
 
 -- Autor: Carlota · RR-16, RR-17, RR-18, RR-19, RR-21, RR-22, RR-50
 INSERT INTO ruta (nombre_estado, nombre_municipio, nombre, duracion_estimada, mejor_horario_inicio, nivel_dificultad) VALUES
@@ -3963,7 +4222,15 @@ INSERT INTO ruta (nombre_estado, nombre_municipio, nombre, duracion_estimada, me
     ('Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial', 300, '09:00', 'baja'),
     ('Bolívar', 'Gran Sabana', 'Aventura en la Gran Sabana', 480, '06:00', 'alta'),
     ('Sucre', 'Bermúdez', 'Ruta del Cacao', 240, '09:00', 'media'),
-    ('Miranda', 'El Hatillo', 'Ruta del Cacao', 150, '10:00', 'baja');
+    ('Miranda', 'El Hatillo', 'Ruta del Cacao', 150, '10:00', 'baja'),
+    ('Lara', 'Iribarren', 'Barquisimeto Devota y Musical', 240, '08:00', 'baja'),
+    ('Carabobo', 'Valencia', 'Valencia y Campo de Carabobo', 300, '08:30', 'baja'),
+    ('Aragua', 'Tovar', 'Colonia Tovar y su Herencia Alemana', 180, '10:00', 'media'),
+    ('Trujillo', 'Trujillo', 'Trujillo en un Día', 240, '09:00', 'baja'),
+    ('Carabobo', 'Puerto Cabello', 'Costa Colonial Carabobeña', 210, '08:00', 'media'),
+    ('Aragua', 'Tovar', 'Escapada a la Colonia', 150, '10:00', 'baja'),
+    ('Zulia', 'Maracaibo', 'Centro de Maracaibo a Pie', 90, '09:00', 'baja'),
+    ('Nueva Esparta', 'Maneiro', 'Castillos de Margarita', 180, '09:00', 'baja');
 
 -- Autor: Carlota · RR-17
 INSERT INTO fija (ruta_estado, ruta_municipio, ruta_nombre) VALUES
@@ -3974,7 +4241,10 @@ INSERT INTO fija (ruta_estado, ruta_municipio, ruta_nombre) VALUES
     ('Falcón', 'Miranda', 'Ruta Colonial de Coro'),
     ('Bolívar', 'Heres', 'Ruta Histórica de Ciudad Bolívar'),
     ('Sucre', 'Sucre', 'Ruta de los Castillos de Cumaná'),
-    ('Zulia', 'Maracaibo', 'Ruta Maracucha Histórica');
+    ('Zulia', 'Maracaibo', 'Ruta Maracucha Histórica'),
+    ('Lara', 'Iribarren', 'Barquisimeto Devota y Musical'),
+    ('Carabobo', 'Valencia', 'Valencia y Campo de Carabobo'),
+    ('Aragua', 'Tovar', 'Colonia Tovar y su Herencia Alemana');
 
 -- Autor: Carlota · RR-17, RR-20
 INSERT INTO dinamica (ruta_estado, ruta_municipio, ruta_nombre, tipo_doc_autor, num_doc_autor) VALUES
@@ -3984,7 +4254,12 @@ INSERT INTO dinamica (ruta_estado, ruta_municipio, ruta_nombre, tipo_doc_autor, 
     ('Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial', 'cédula de identidad', 'V-26543210'),
     ('Bolívar', 'Gran Sabana', 'Aventura en la Gran Sabana', 'cédula de identidad', 'V-21654987'),
     ('Sucre', 'Bermúdez', 'Ruta del Cacao', 'pasaporte', 'P-US5512398'),
-    ('Miranda', 'El Hatillo', 'Ruta del Cacao', 'cédula de identidad', 'V-25678901');
+    ('Miranda', 'El Hatillo', 'Ruta del Cacao', 'cédula de identidad', 'V-25678901'),
+    ('Trujillo', 'Trujillo', 'Trujillo en un Día', 'cédula de identidad', 'V-24012345'),
+    ('Carabobo', 'Puerto Cabello', 'Costa Colonial Carabobeña', 'cédula de identidad', 'V-14789456'),
+    ('Aragua', 'Tovar', 'Escapada a la Colonia', 'pasaporte', 'P-DE3390876'),
+    ('Zulia', 'Maracaibo', 'Centro de Maracaibo a Pie', 'cédula de identidad', 'V-26543210'),
+    ('Nueva Esparta', 'Maneiro', 'Castillos de Margarita', 'cédula de identidad', 'V-23890123');
 
 -- Autor: Carlota · RR-20
 INSERT INTO prefiere (ruta_estado, ruta_municipio, ruta_nombre, nombre_modalidad) VALUES
@@ -4000,7 +4275,13 @@ INSERT INTO prefiere (ruta_estado, ruta_municipio, ruta_nombre, nombre_modalidad
     ('Sucre', 'Bermúdez', 'Ruta del Cacao', 'autobús'),
     ('Sucre', 'Bermúdez', 'Ruta del Cacao', 'taxi'),
     ('Miranda', 'El Hatillo', 'Ruta del Cacao', 'a pie'),
-    ('Miranda', 'El Hatillo', 'Ruta del Cacao', 'bicicleta');
+    ('Miranda', 'El Hatillo', 'Ruta del Cacao', 'bicicleta'),
+    ('Trujillo', 'Trujillo', 'Trujillo en un Día', 'taxi'),
+    ('Carabobo', 'Puerto Cabello', 'Costa Colonial Carabobeña', 'autobús'),
+    ('Aragua', 'Tovar', 'Escapada a la Colonia', 'a pie'),
+    ('Aragua', 'Tovar', 'Escapada a la Colonia', 'caballo'),
+    ('Zulia', 'Maracaibo', 'Centro de Maracaibo a Pie', 'a pie'),
+    ('Nueva Esparta', 'Maneiro', 'Castillos de Margarita', 'taxi');
 
 -- Autor: Carlota · RR-50
 INSERT INTO categoriza (ruta_estado, ruta_municipio, ruta_nombre, nombre_categoria) VALUES
@@ -4036,7 +4317,21 @@ INSERT INTO categoriza (ruta_estado, ruta_municipio, ruta_nombre, nombre_categor
     ('Sucre', 'Bermúdez', 'Ruta del Cacao', 'gastronómico'),
     ('Sucre', 'Bermúdez', 'Ruta del Cacao', 'cultural'),
     ('Miranda', 'El Hatillo', 'Ruta del Cacao', 'gastronómico'),
-    ('Miranda', 'El Hatillo', 'Ruta del Cacao', 'cultural');
+    ('Miranda', 'El Hatillo', 'Ruta del Cacao', 'cultural'),
+    ('Lara', 'Iribarren', 'Barquisimeto Devota y Musical', 'religioso'),
+    ('Lara', 'Iribarren', 'Barquisimeto Devota y Musical', 'cultural'),
+    ('Carabobo', 'Valencia', 'Valencia y Campo de Carabobo', 'histórico'),
+    ('Carabobo', 'Valencia', 'Valencia y Campo de Carabobo', 'monumento'),
+    ('Aragua', 'Tovar', 'Colonia Tovar y su Herencia Alemana', 'cultural'),
+    ('Aragua', 'Tovar', 'Colonia Tovar y su Herencia Alemana', 'gastronómico'),
+    ('Trujillo', 'Trujillo', 'Trujillo en un Día', 'religioso'),
+    ('Trujillo', 'Trujillo', 'Trujillo en un Día', 'monumento'),
+    ('Carabobo', 'Puerto Cabello', 'Costa Colonial Carabobeña', 'histórico'),
+    ('Aragua', 'Tovar', 'Escapada a la Colonia', 'cultural'),
+    ('Zulia', 'Maracaibo', 'Centro de Maracaibo a Pie', 'urbano'),
+    ('Zulia', 'Maracaibo', 'Centro de Maracaibo a Pie', 'histórico'),
+    ('Nueva Esparta', 'Maneiro', 'Castillos de Margarita', 'histórico'),
+    ('Nueva Esparta', 'Maneiro', 'Castillos de Margarita', 'arquitectura');
 
 -- Autor: Carlota · RR-15, RR-18, RR-21, RR-22, RR-23
 -- Hitos y paradas de cada ruta, en el orden del recorrido.
@@ -4115,6 +4410,35 @@ INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado,
 INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Miranda', 'El Hatillo', 'Ruta del Cacao', 'Miranda', 'El Hatillo', 'El Hatillo', 'Iglesia Santa Rosa de Lima de El Hatillo', 2);
 INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden) VALUES ('Miranda', 'El Hatillo', 'Ruta del Cacao', 'BUS-HAT-01', 3);
 
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Lara', 'Iribarren', 'Barquisimeto Devota y Musical', 'Lara', 'Iribarren', 'Catedral', 'Catedral de Barquisimeto', 1);
+INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden) VALUES ('Lara', 'Iribarren', 'Barquisimeto Devota y Musical', 'BUS-BQT-01', 2);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Lara', 'Iribarren', 'Barquisimeto Devota y Musical', 'Lara', 'Iribarren', 'Concepción', 'Obelisco de Barquisimeto', 3);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Lara', 'Iribarren', 'Barquisimeto Devota y Musical', 'Lara', 'Iribarren', 'Santa Rosa', 'Santuario de la Divina Pastora', 4);
+
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Carabobo', 'Valencia', 'Valencia y Campo de Carabobo', 'Carabobo', 'Valencia', 'Catedral', 'Plaza Bolívar de Valencia', 1);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Carabobo', 'Valencia', 'Valencia y Campo de Carabobo', 'Carabobo', 'Valencia', 'Catedral', 'Casa Páez', 2);
+INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden) VALUES ('Carabobo', 'Valencia', 'Valencia y Campo de Carabobo', 'MTR-VLN-01', 3);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Carabobo', 'Valencia', 'Valencia y Campo de Carabobo', 'Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo', 4);
+
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Aragua', 'Tovar', 'Colonia Tovar y su Herencia Alemana', 'Aragua', 'Tovar', 'Colonia Tovar', 'Casco de la Colonia Tovar', 1);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Aragua', 'Tovar', 'Colonia Tovar y su Herencia Alemana', 'Aragua', 'Tovar', 'Colonia Tovar', 'Iglesia San Martín de Tours', 2);
+
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Trujillo', 'Trujillo', 'Trujillo en un Día', 'Trujillo', 'Trujillo', 'Matriz', 'Catedral de Trujillo', 1);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Trujillo', 'Trujillo', 'Trujillo en un Día', 'Trujillo', 'Trujillo', 'Cristóbal Mendoza', 'Monumento a la Virgen de la Paz', 2);
+
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Carabobo', 'Puerto Cabello', 'Costa Colonial Carabobeña', 'Carabobo', 'Puerto Cabello', 'Fraternidad', 'Fortín Solano', 1);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Carabobo', 'Puerto Cabello', 'Costa Colonial Carabobeña', 'Carabobo', 'Valencia', 'Catedral', 'Plaza Bolívar de Valencia', 2);
+
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Aragua', 'Tovar', 'Escapada a la Colonia', 'Aragua', 'Tovar', 'Colonia Tovar', 'Iglesia San Martín de Tours', 1);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Aragua', 'Tovar', 'Escapada a la Colonia', 'Aragua', 'Tovar', 'Colonia Tovar', 'Casco de la Colonia Tovar', 2);
+
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Zulia', 'Maracaibo', 'Centro de Maracaibo a Pie', 'Zulia', 'Maracaibo', 'Bolívar', 'Plaza Bolívar de Maracaibo', 1);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Zulia', 'Maracaibo', 'Centro de Maracaibo a Pie', 'Zulia', 'Maracaibo', 'Bolívar', 'Catedral de Maracaibo', 2);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Zulia', 'Maracaibo', 'Centro de Maracaibo a Pie', 'Zulia', 'Maracaibo', 'Bolívar', 'Teatro Baralt', 3);
+
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Nueva Esparta', 'Maneiro', 'Castillos de Margarita', 'Nueva Esparta', 'Maneiro', 'Pampatar', 'Castillo San Carlos de Borromeo', 1);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Nueva Esparta', 'Maneiro', 'Castillos de Margarita', 'Nueva Esparta', 'Arismendi', 'La Asunción', 'Castillo de Santa Rosa de la Eminencia', 2);
+
 -- Autor: Carlota · RR-19
 INSERT INTO transcurrido (ruta_estado, ruta_municipio, ruta_nombre, via_estado, via_municipio, via_nombre) VALUES
     ('Distrito Capital', 'Libertador', 'Ruta del Casco Histórico de Caracas', 'Distrito Capital', 'Libertador', 'Av. Urdaneta'),
@@ -4142,7 +4466,18 @@ INSERT INTO transcurrido (ruta_estado, ruta_municipio, ruta_nombre, via_estado, 
     ('Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial', 'Nueva Esparta', 'Maneiro', 'Av. Principal de Pampatar'),
     ('Bolívar', 'Gran Sabana', 'Aventura en la Gran Sabana', 'Bolívar', 'Gran Sabana', 'Carretera Troncal 10'),
     ('Sucre', 'Bermúdez', 'Ruta del Cacao', 'Sucre', 'Bermúdez', 'Carretera Carúpano - Río Caribe'),
-    ('Miranda', 'El Hatillo', 'Ruta del Cacao', 'Miranda', 'El Hatillo', 'Calle Bolívar de El Hatillo');
+    ('Miranda', 'El Hatillo', 'Ruta del Cacao', 'Miranda', 'El Hatillo', 'Calle Bolívar de El Hatillo'),
+    ('Lara', 'Iribarren', 'Barquisimeto Devota y Musical', 'Lara', 'Iribarren', 'Av. 20 de Barquisimeto'),
+    ('Lara', 'Iribarren', 'Barquisimeto Devota y Musical', 'Lara', 'Iribarren', 'Av. Venezuela'),
+    ('Carabobo', 'Valencia', 'Valencia y Campo de Carabobo', 'Carabobo', 'Valencia', 'Av. Bolívar Norte'),
+    ('Carabobo', 'Valencia', 'Valencia y Campo de Carabobo', 'Carabobo', 'Valencia', 'Línea 1 del Metro de Valencia'),
+    ('Carabobo', 'Valencia', 'Valencia y Campo de Carabobo', 'Carabobo', 'Libertador', 'Autopista Campo de Carabobo'),
+    ('Aragua', 'Tovar', 'Colonia Tovar y su Herencia Alemana', 'Aragua', 'Tovar', 'Calle Bolívar de la Colonia Tovar'),
+    ('Trujillo', 'Trujillo', 'Trujillo en un Día', 'Trujillo', 'Trujillo', 'Av. Independencia de Trujillo'),
+    ('Carabobo', 'Puerto Cabello', 'Costa Colonial Carabobeña', 'Carabobo', 'Puerto Cabello', 'Autopista Valencia - Puerto Cabello'),
+    ('Aragua', 'Tovar', 'Escapada a la Colonia', 'Aragua', 'Tovar', 'Calle Bolívar de la Colonia Tovar'),
+    ('Zulia', 'Maracaibo', 'Centro de Maracaibo a Pie', 'Zulia', 'Maracaibo', 'Calle Carabobo'),
+    ('Nueva Esparta', 'Maneiro', 'Castillos de Margarita', 'Nueva Esparta', 'Maneiro', 'Av. Principal de Pampatar');
 
 -- Autor: Carlota
 INSERT INTO adscrito_a (guia_registro, guia_licencia, ruta_estado, ruta_municipio, ruta_nombre) VALUES
@@ -4155,7 +4490,10 @@ INSERT INTO adscrito_a (guia_registro, guia_licencia, ruta_estado, ruta_municipi
     ('RNT-2520', 'LG-9020', 'Falcón', 'Miranda', 'Ruta Colonial de Coro'),
     ('RNT-2630', 'LG-9030', 'Bolívar', 'Heres', 'Ruta Histórica de Ciudad Bolívar'),
     ('RNT-2740', 'LG-9040', 'Sucre', 'Sucre', 'Ruta de los Castillos de Cumaná'),
-    ('RNT-2850', 'LG-9050', 'Zulia', 'Maracaibo', 'Ruta Maracucha Histórica');
+    ('RNT-2850', 'LG-9050', 'Zulia', 'Maracaibo', 'Ruta Maracucha Histórica'),
+    ('RNT-2960', 'LG-9060', 'Lara', 'Iribarren', 'Barquisimeto Devota y Musical'),
+    ('RNT-3070', 'LG-9070', 'Carabobo', 'Valencia', 'Valencia y Campo de Carabobo'),
+    ('RNT-3180', 'LG-9080', 'Aragua', 'Tovar', 'Colonia Tovar y su Herencia Alemana');
 
 COMMIT;
 
@@ -4173,7 +4511,14 @@ INSERT INTO experiencia (titulo, fecha_activacion, descripcion, precio_total, cu
     ('Coro Patrimonio de la Humanidad', '2026-11-08', 'Casco colonial y dunas con alojamiento incluido.', 3900.0, 18, 12.5, '2027-03-15', 'COROPH12', 'J-30456721-0', 'RNT-2520', 'LG-9020', 'Falcón', 'Miranda', 'Ruta Colonial de Coro'),
     ('Ciudad Bolívar, Cuna del Congreso', '2026-11-20', 'Historia de la Angostura de Bolívar.', 1500.0, 25, 8.0, '2027-02-15', 'CBOL0820', 'J-31345610-9', 'RNT-2630', 'LG-9030', 'Bolívar', 'Heres', 'Ruta Histórica de Ciudad Bolívar'),
     ('Castillos y Cacao de Cumaná', '2026-11-25', 'Fortalezas coloniales y degustación de cacao.', 2700.0, 16, 0.0, '2027-03-20', NULL, 'J-30789054-3', 'RNT-2740', 'LG-9040', 'Sucre', 'Sucre', 'Ruta de los Castillos de Cumaná'),
-    ('Maracaibo Histórica y Zuliana', '2026-12-02', 'Centro histórico y cena zuliana.', 2200.0, 20, 7.5, '2027-04-10', 'MCBHZ075', 'J-31123498-7', 'RNT-2850', 'LG-9050', 'Zulia', 'Maracaibo', 'Ruta Maracucha Histórica');
+    ('Maracaibo Histórica y Zuliana', '2026-12-02', 'Centro histórico y cena zuliana.', 2200.0, 20, 7.5, '2027-04-10', 'MCBHZ075', 'J-31123498-7', 'RNT-2850', 'LG-9050', 'Zulia', 'Maracaibo', 'Ruta Maracucha Histórica'),
+    ('Barquisimeto Devota con Sabor Larense', '2026-11-10', 'Templos de Barquisimeto y almuerzo larense.', 1600.0, 22, 10.0, '2027-03-31', 'BQTDEV10', 'J-31567832-1', 'RNT-2960', 'LG-9060', 'Lara', 'Iribarren', 'Barquisimeto Devota y Musical'),
+    ('Valencia, Cuna de la Batalla', '2026-11-12', 'Centro de Valencia y visita guiada al Campo de Carabobo.', 1900.0, 30, 5.0, '2027-06-30', 'VLNBAT05', 'J-31678943-2', 'RNT-3070', 'LG-9070', 'Carabobo', 'Valencia', 'Valencia y Campo de Carabobo'),
+    ('Fin de Semana en la Colonia Tovar', '2026-12-01', 'Alojamiento, paseo a caballo y herencia alemana.', 5200.0, 8, 0.0, '2027-05-31', NULL, 'J-31456721-0', 'RNT-3180', 'LG-9080', 'Aragua', 'Tovar', 'Colonia Tovar y su Herencia Alemana'),
+    ('Taller de Cocina Andina en Mérida', '2026-11-18', 'Clase de cocina andina después de recorrer el centro de Mérida.', 1400.0, 10, 0.0, '2027-02-28', NULL, 'J-30567832-1', 'RNT-2410', 'LG-9010', 'Mérida', 'Libertador', 'Mérida Colonial y Teleférico'),
+    ('Navidad en el Casco Histórico de Caracas', '2026-12-01', 'Recorrido navideño por la plaza Bolívar con desayuno criollo.', 1300.0, 25, 20.0, '2027-01-06', 'NAVCCS20', 'J-30890165-4', 'RNT-2302', 'LG-9002', 'Distrito Capital', 'Libertador', 'Ruta del Casco Histórico de Caracas'),
+    ('Dunas y Cayos de Falcón', '2026-11-20', 'Atardecer en Los Médanos y traslado en lancha a los cayos.', 4800.0, 12, 10.0, '2027-04-15', 'FALDC10', 'J-31012387-6', 'RNT-2520', 'LG-9020', 'Falcón', 'Miranda', 'Ruta Colonial de Coro'),
+    ('Ruta del Chocolate de Paria', '2026-10-01', 'Hacienda de cacao y taller de chocolatería en Paria.', 2400.0, 14, 15.0, '2026-11-30', 'PARIA15', 'J-30901276-5', 'RNT-2740', 'LG-9040', 'Sucre', 'Sucre', 'Ruta de los Castillos de Cumaná');
 
 -- Autor: Luis · RR-32, RR-33
 INSERT INTO incluye (exp_titulo, exp_fecha_activacion, hito_estado, hito_municipio, hito_parroquia, hito_nombre) VALUES
@@ -4194,7 +4539,17 @@ INSERT INTO incluye (exp_titulo, exp_fecha_activacion, hito_estado, hito_municip
     ('Castillos y Cacao de Cumaná', '2026-11-25', 'Sucre', 'Sucre', 'Altagracia', 'Castillo de San Antonio de la Eminencia'),
     ('Castillos y Cacao de Cumaná', '2026-11-25', 'Sucre', 'Sucre', 'Altagracia', 'Plaza Bolívar de Cumaná'),
     ('Maracaibo Histórica y Zuliana', '2026-12-02', 'Zulia', 'Maracaibo', 'Bolívar', 'Plaza Bolívar de Maracaibo'),
-    ('Maracaibo Histórica y Zuliana', '2026-12-02', 'Zulia', 'Maracaibo', 'Bolívar', 'Catedral de Maracaibo');
+    ('Maracaibo Histórica y Zuliana', '2026-12-02', 'Zulia', 'Maracaibo', 'Bolívar', 'Catedral de Maracaibo'),
+    ('Barquisimeto Devota con Sabor Larense', '2026-11-10', 'Lara', 'Iribarren', 'Catedral', 'Catedral de Barquisimeto'),
+    ('Barquisimeto Devota con Sabor Larense', '2026-11-10', 'Lara', 'Iribarren', 'Santa Rosa', 'Santuario de la Divina Pastora'),
+    ('Valencia, Cuna de la Batalla', '2026-11-12', 'Carabobo', 'Valencia', 'Catedral', 'Plaza Bolívar de Valencia'),
+    ('Valencia, Cuna de la Batalla', '2026-11-12', 'Carabobo', 'Valencia', 'Catedral', 'Casa Páez'),
+    ('Valencia, Cuna de la Batalla', '2026-11-12', 'Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo'),
+    ('Fin de Semana en la Colonia Tovar', '2026-12-01', 'Aragua', 'Tovar', 'Colonia Tovar', 'Casco de la Colonia Tovar'),
+    ('Fin de Semana en la Colonia Tovar', '2026-12-01', 'Aragua', 'Tovar', 'Colonia Tovar', 'Iglesia San Martín de Tours'),
+    ('Navidad en el Casco Histórico de Caracas', '2026-12-01', 'Distrito Capital', 'Libertador', 'Catedral', 'Plaza Bolívar de Caracas'),
+    ('Navidad en el Casco Histórico de Caracas', '2026-12-01', 'Distrito Capital', 'Libertador', 'Catedral', 'Catedral de Caracas'),
+    ('Dunas y Cayos de Falcón', '2026-11-20', 'Falcón', 'Miranda', 'San Antonio', 'Parque Nacional Los Médanos de Coro');
 
 -- Autor: Luis · RR-32
 INSERT INTO integra (exp_titulo, exp_fecha_activacion, rif_comercio, nombre_servicio) VALUES
@@ -4204,7 +4559,17 @@ INSERT INTO integra (exp_titulo, exp_fecha_activacion, rif_comercio, nombre_serv
     ('Páramo y Laguna de Mucubají', '2026-12-01', 'J-30678943-2', 'Equipo de montaña'),
     ('Coro Patrimonio de la Humanidad', '2026-11-08', 'J-30456721-0', 'Traslado a Los Médanos'),
     ('Castillos y Cacao de Cumaná', '2026-11-25', 'J-30789054-3', 'Degustación de cacao'),
-    ('Maracaibo Histórica y Zuliana', '2026-12-02', 'J-31123498-7', 'Menú zuliano');
+    ('Maracaibo Histórica y Zuliana', '2026-12-02', 'J-31123498-7', 'Menú zuliano'),
+    ('Barquisimeto Devota con Sabor Larense', '2026-11-10', 'J-31567832-1', 'Menú larense'),
+    ('Valencia, Cuna de la Batalla', '2026-11-12', 'J-31678943-2', 'Traslado al Campo de Carabobo'),
+    ('Fin de Semana en la Colonia Tovar', '2026-12-01', 'J-31456721-0', 'Alojamiento con desayuno'),
+    ('Fin de Semana en la Colonia Tovar', '2026-12-01', 'J-31456721-0', 'Paseo a caballo'),
+    ('Taller de Cocina Andina en Mérida', '2026-11-18', 'J-30567832-1', 'Taller de cocina andina'),
+    ('Navidad en el Casco Histórico de Caracas', '2026-12-01', 'J-30890165-4', 'Desayuno criollo'),
+    ('Dunas y Cayos de Falcón', '2026-11-20', 'J-31012387-6', 'Traslado en lancha a cayos'),
+    ('Dunas y Cayos de Falcón', '2026-11-20', 'J-30456721-0', 'Alojamiento con desayuno'),
+    ('Ruta del Chocolate de Paria', '2026-10-01', 'J-30901276-5', 'Ruta de la hacienda'),
+    ('Ruta del Chocolate de Paria', '2026-10-01', 'J-30901276-5', 'Taller de chocolatería');
 
 -- Autor: Luis · RR-34, RR-35, RR-36, RR-37, RR-38
 INSERT INTO credencial (codigo_verificacion, fecha_hora_visita, monto_abonado, cantidad_beneficiarios, estado, fecha_hora_canje, tipo_doc_visitante, num_doc_visitante, hito_estado, hito_municipio, hito_parroquia, hito_nombre, rif_comercio, nombre_servicio, id_validador) VALUES
@@ -4219,7 +4584,20 @@ INSERT INTO credencial (codigo_verificacion, fecha_hora_visita, monto_abonado, c
     ('CRD-2026-0009', '2026-12-19 08:30:00', 2700.0, 2, 'emitido', NULL, 'pasaporte', 'P-BR8821345', NULL, NULL, NULL, NULL, 'J-30789054-3', 'Degustación de cacao', 12),
     ('CRD-2026-0010', '2026-11-22 10:00:00', 1250.0, 2, 'canjeado', '2026-11-22 10:10:00', 'cédula de identidad', 'V-14789456', 'Distrito Capital', 'Libertador', 'Santa Teresa', 'Teatro Teresa Carreño', NULL, NULL, 2),
     ('CRD-2026-0011', '2026-11-26 10:30:00', 3900.0, 2, 'canjeado', '2026-11-26 10:50:00', 'pasaporte', 'P-FR2209876', NULL, NULL, NULL, NULL, 'J-30456721-0', 'Traslado a Los Médanos', 9),
-    ('CRD-2026-0012', '2026-12-20 10:00:00', 3600.0, 2, 'emitido', NULL, 'cédula de identidad', 'V-24012345', NULL, NULL, NULL, NULL, 'J-30678943-2', 'Equipo de montaña', 11);
+    ('CRD-2026-0012', '2026-12-20 10:00:00', 3600.0, 2, 'emitido', NULL, 'cédula de identidad', 'V-24012345', NULL, NULL, NULL, NULL, 'J-30678943-2', 'Equipo de montaña', 11),
+    ('CRD-2026-0013', '2026-11-17 10:00:00', 2880.0, 2, 'canjeado', '2026-11-17 10:15:00', 'cédula de identidad', 'V-24012345', 'Lara', 'Iribarren', 'Catedral', 'Catedral de Barquisimeto', NULL, NULL, 19),
+    ('CRD-2026-0014', '2026-11-21 13:00:00', 1440.0, 1, 'canjeado', '2026-11-21 13:20:00', 'cédula de identidad', 'V-21654987', NULL, NULL, NULL, NULL, 'J-31567832-1', 'Menú larense', 24),
+    ('CRD-2026-0015', '2026-11-19 10:00:00', 3610.0, 2, 'canjeado', '2026-11-19 10:08:00', 'cédula de identidad', 'V-25678901', 'Carabobo', 'Valencia', 'Catedral', 'Casa Páez', NULL, NULL, 20),
+    ('CRD-2026-0016', '2026-11-20 09:00:00', 1805.0, 1, 'canjeado', '2026-11-20 09:05:00', 'pasaporte', 'P-BR8821345', NULL, NULL, NULL, NULL, 'J-31678943-2', 'Traslado al Campo de Carabobo', 25),
+    ('CRD-2026-0017', '2026-12-04 15:00:00', 10400.0, 2, 'canjeado', '2026-12-04 15:20:00', 'pasaporte', 'P-DE3390876', NULL, NULL, NULL, NULL, 'J-31456721-0', 'Alojamiento con desayuno', 23),
+    ('CRD-2026-0018', '2026-11-25 11:30:00', 1400.0, 1, 'canjeado', '2026-11-25 11:35:00', 'pasaporte', 'P-IT7743210', NULL, NULL, NULL, NULL, 'J-30567832-1', 'Taller de cocina andina', 10),
+    ('CRD-2026-0019', '2026-12-19 10:00:00', 15600.0, 3, 'emitido', NULL, 'cédula de identidad', 'V-25678901', NULL, NULL, NULL, NULL, 'J-31456721-0', 'Paseo a caballo', 23),
+    ('CRD-2026-0020', '2026-12-26 09:00:00', 2080.0, 2, 'emitido', NULL, 'cédula de identidad', 'V-18234567', NULL, NULL, NULL, NULL, 'J-30890165-4', 'Desayuno criollo', 13),
+    ('CRD-2026-0021', '2026-12-29 10:00:00', 1575.0, 1, 'emitido', NULL, 'pasaporte', 'P-US5512398', 'Distrito Capital', 'Libertador', 'Catedral', 'Casa Natal del Libertador', NULL, NULL, 1),
+    ('CRD-2026-0022', '2026-12-08 09:00:00', 8640.0, 2, 'cancelado', NULL, 'cédula de identidad', 'V-17321098', NULL, NULL, NULL, NULL, 'J-31012387-6', 'Traslado en lancha a cayos', 15),
+    ('CRD-2026-0023', '2026-11-28 10:00:00', 500.0, 2, 'cancelado', NULL, 'cédula de identidad', 'V-23890123', NULL, NULL, NULL, NULL, 'J-31234509-8', 'Entrada a recinto del Castillo', 17),
+    ('CRD-2026-0024', '2026-11-15 10:00:00', 2040.0, 1, 'vencido', NULL, 'pasaporte', 'P-FR2209876', NULL, NULL, NULL, NULL, 'J-30901276-5', 'Taller de chocolatería', 14),
+    ('CRD-2026-0025', '2026-11-08 10:00:00', 600.0, 2, 'vencido', NULL, 'cédula de identidad', 'V-21654987', 'Distrito Capital', 'Libertador', 'Altagracia', 'Panteón Nacional', NULL, NULL, 2);
 
 COMMIT;
 
@@ -4245,7 +4623,16 @@ INSERT INTO realiza (tipo_doc_visitante, num_doc_visitante, ruta_estado, ruta_mu
     ('pasaporte', 'P-DE3390876', 'Mérida', 'Rangel', 'Ruta de los Páramos Merideños'),
     ('cédula de identidad', 'V-18234567', 'Distrito Capital', 'Libertador', 'Mi día en Caracas colonial'),
     ('cédula de identidad', 'V-17321098', 'Mérida', 'Libertador', 'Fin de semana en Mérida'),
-    ('cédula de identidad', 'V-23890123', 'Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial');
+    ('cédula de identidad', 'V-23890123', 'Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial'),
+    ('cédula de identidad', 'V-24012345', 'Lara', 'Iribarren', 'Barquisimeto Devota y Musical'),
+    ('cédula de identidad', 'V-21654987', 'Lara', 'Iribarren', 'Barquisimeto Devota y Musical'),
+    ('cédula de identidad', 'V-25678901', 'Carabobo', 'Valencia', 'Valencia y Campo de Carabobo'),
+    ('pasaporte', 'P-BR8821345', 'Carabobo', 'Valencia', 'Valencia y Campo de Carabobo'),
+    ('pasaporte', 'P-DE3390876', 'Aragua', 'Tovar', 'Colonia Tovar y su Herencia Alemana'),
+    ('pasaporte', 'P-IT7743210', 'Mérida', 'Libertador', 'Mérida Colonial y Teleférico'),
+    ('cédula de identidad', 'V-26543210', 'Zulia', 'Maracaibo', 'Centro de Maracaibo a Pie'),
+    ('cédula de identidad', 'V-23890123', 'Nueva Esparta', 'Maneiro', 'Castillos de Margarita'),
+    ('cédula de identidad', 'V-17321098', 'Bolívar', 'Heres', 'Ruta Histórica de Ciudad Bolívar');
 
 -- Autor: Carlota · RR-24
 INSERT INTO realiza_fecha_hora (tipo_doc_visitante, num_doc_visitante, ruta_estado, ruta_municipio, ruta_nombre, fecha_hora) VALUES
@@ -4266,7 +4653,16 @@ INSERT INTO realiza_fecha_hora (tipo_doc_visitante, num_doc_visitante, ruta_esta
     ('pasaporte', 'P-DE3390876', 'Mérida', 'Rangel', 'Ruta de los Páramos Merideños', '2026-11-13 07:00:00'),
     ('cédula de identidad', 'V-18234567', 'Distrito Capital', 'Libertador', 'Mi día en Caracas colonial', '2026-11-30 09:00:00'),
     ('cédula de identidad', 'V-17321098', 'Mérida', 'Libertador', 'Fin de semana en Mérida', '2026-11-18 08:00:00'),
-    ('cédula de identidad', 'V-23890123', 'Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial', '2026-11-24 09:00:00');
+    ('cédula de identidad', 'V-23890123', 'Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial', '2026-11-24 09:00:00'),
+    ('cédula de identidad', 'V-24012345', 'Lara', 'Iribarren', 'Barquisimeto Devota y Musical', '2026-11-17 09:00:00'),
+    ('cédula de identidad', 'V-21654987', 'Lara', 'Iribarren', 'Barquisimeto Devota y Musical', '2026-11-21 08:30:00'),
+    ('cédula de identidad', 'V-25678901', 'Carabobo', 'Valencia', 'Valencia y Campo de Carabobo', '2026-11-19 08:30:00'),
+    ('pasaporte', 'P-BR8821345', 'Carabobo', 'Valencia', 'Valencia y Campo de Carabobo', '2026-11-20 08:30:00'),
+    ('pasaporte', 'P-DE3390876', 'Aragua', 'Tovar', 'Colonia Tovar y su Herencia Alemana', '2026-12-04 10:00:00'),
+    ('pasaporte', 'P-IT7743210', 'Mérida', 'Libertador', 'Mérida Colonial y Teleférico', '2026-11-25 08:00:00'),
+    ('cédula de identidad', 'V-26543210', 'Zulia', 'Maracaibo', 'Centro de Maracaibo a Pie', '2026-11-22 09:00:00'),
+    ('cédula de identidad', 'V-23890123', 'Nueva Esparta', 'Maneiro', 'Castillos de Margarita', '2026-11-25 09:00:00'),
+    ('cédula de identidad', 'V-17321098', 'Bolívar', 'Heres', 'Ruta Histórica de Ciudad Bolívar', '2026-09-08 08:00:00');
 
 -- Autor: Mauricio
 INSERT INTO registra (tipo_doc_visitante, num_doc_visitante, hito_estado, hito_municipio, hito_parroquia, hito_nombre) VALUES
@@ -4284,7 +4680,22 @@ INSERT INTO registra (tipo_doc_visitante, num_doc_visitante, hito_estado, hito_m
     ('pasaporte', 'P-IT7743210', 'Mérida', 'Rangel', 'Apartaderos', 'Laguna de Mucubají'),
     ('cédula de identidad', 'V-17321098', 'Bolívar', 'Gran Sabana', 'Santa Elena de Uairén', 'Salto Ángel'),
     ('cédula de identidad', 'V-25678901', 'Miranda', 'El Hatillo', 'El Hatillo', 'Casco Histórico de El Hatillo'),
-    ('cédula de identidad', 'V-21654987', 'Falcón', 'Miranda', 'Santa Ana', 'Catedral de Coro');
+    ('cédula de identidad', 'V-21654987', 'Falcón', 'Miranda', 'Santa Ana', 'Catedral de Coro'),
+    ('cédula de identidad', 'V-24012345', 'Lara', 'Iribarren', 'Catedral', 'Catedral de Barquisimeto'),
+    ('cédula de identidad', 'V-24012345', 'Lara', 'Iribarren', 'Santa Rosa', 'Santuario de la Divina Pastora'),
+    ('cédula de identidad', 'V-21654987', 'Lara', 'Iribarren', 'Concepción', 'Obelisco de Barquisimeto'),
+    ('cédula de identidad', 'V-25678901', 'Carabobo', 'Valencia', 'Catedral', 'Casa Páez'),
+    ('cédula de identidad', 'V-25678901', 'Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo'),
+    ('pasaporte', 'P-BR8821345', 'Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo'),
+    ('pasaporte', 'P-DE3390876', 'Aragua', 'Tovar', 'Colonia Tovar', 'Casco de la Colonia Tovar'),
+    ('pasaporte', 'P-DE3390876', 'Aragua', 'Tovar', 'Colonia Tovar', 'Iglesia San Martín de Tours'),
+    ('cédula de identidad', 'V-14789456', 'Carabobo', 'Valencia', 'Catedral', 'Plaza Bolívar de Valencia'),
+    ('cédula de identidad', 'V-23890123', 'Nueva Esparta', 'Maneiro', 'Pampatar', 'Castillo San Carlos de Borromeo'),
+    ('pasaporte', 'P-IT7743210', 'Mérida', 'Libertador', 'Sagrario', 'Catedral de Mérida'),
+    ('cédula de identidad', 'V-20111222', 'Distrito Capital', 'Libertador', 'Catedral', 'Plaza Bolívar de Caracas'),
+    ('cédula de identidad', 'V-27345123', 'Mérida', 'Libertador', 'Sagrario', 'Catedral de Mérida'),
+    ('cédula de identidad', 'V-19876543', 'Sucre', 'Sucre', 'Altagracia', 'Casa Natal del Mariscal Sucre'),
+    ('cédula de identidad', 'V-26543210', 'Zulia', 'Maracaibo', 'Bolívar', 'Catedral de Maracaibo');
 
 -- Autor: Mauricio · RR-09
 INSERT INTO registra_fecha_hora (tipo_doc_visitante, num_doc_visitante, hito_estado, hito_municipio, hito_parroquia, hito_nombre, fecha_hora) VALUES
@@ -4303,7 +4714,22 @@ INSERT INTO registra_fecha_hora (tipo_doc_visitante, num_doc_visitante, hito_est
     ('pasaporte', 'P-IT7743210', 'Mérida', 'Rangel', 'Apartaderos', 'Laguna de Mucubají', '2026-11-12 08:30:00'),
     ('cédula de identidad', 'V-17321098', 'Bolívar', 'Gran Sabana', 'Santa Elena de Uairén', 'Salto Ángel', '2026-09-05 07:00:00'),
     ('cédula de identidad', 'V-25678901', 'Miranda', 'El Hatillo', 'El Hatillo', 'Casco Histórico de El Hatillo', '2026-11-07 10:30:00'),
-    ('cédula de identidad', 'V-21654987', 'Falcón', 'Miranda', 'Santa Ana', 'Catedral de Coro', '2026-11-16 09:00:00');
+    ('cédula de identidad', 'V-21654987', 'Falcón', 'Miranda', 'Santa Ana', 'Catedral de Coro', '2026-11-16 09:00:00'),
+    ('cédula de identidad', 'V-24012345', 'Lara', 'Iribarren', 'Catedral', 'Catedral de Barquisimeto', '2026-11-17 10:16:00'),
+    ('cédula de identidad', 'V-24012345', 'Lara', 'Iribarren', 'Santa Rosa', 'Santuario de la Divina Pastora', '2026-11-17 12:00:00'),
+    ('cédula de identidad', 'V-21654987', 'Lara', 'Iribarren', 'Concepción', 'Obelisco de Barquisimeto', '2026-11-21 10:00:00'),
+    ('cédula de identidad', 'V-25678901', 'Carabobo', 'Valencia', 'Catedral', 'Casa Páez', '2026-11-19 10:10:00'),
+    ('cédula de identidad', 'V-25678901', 'Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo', '2026-11-19 13:00:00'),
+    ('pasaporte', 'P-BR8821345', 'Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo', '2026-11-20 10:00:00'),
+    ('pasaporte', 'P-DE3390876', 'Aragua', 'Tovar', 'Colonia Tovar', 'Casco de la Colonia Tovar', '2026-12-04 10:30:00'),
+    ('pasaporte', 'P-DE3390876', 'Aragua', 'Tovar', 'Colonia Tovar', 'Iglesia San Martín de Tours', '2026-12-04 11:15:00'),
+    ('cédula de identidad', 'V-14789456', 'Carabobo', 'Valencia', 'Catedral', 'Plaza Bolívar de Valencia', '2026-11-28 09:30:00'),
+    ('cédula de identidad', 'V-23890123', 'Nueva Esparta', 'Maneiro', 'Pampatar', 'Castillo San Carlos de Borromeo', '2026-11-25 09:20:00'),
+    ('pasaporte', 'P-IT7743210', 'Mérida', 'Libertador', 'Sagrario', 'Catedral de Mérida', '2026-11-25 08:40:00'),
+    ('cédula de identidad', 'V-20111222', 'Distrito Capital', 'Libertador', 'Catedral', 'Plaza Bolívar de Caracas', '2026-11-21 09:20:00'),
+    ('cédula de identidad', 'V-27345123', 'Mérida', 'Libertador', 'Sagrario', 'Catedral de Mérida', '2026-11-10 08:50:00'),
+    ('cédula de identidad', 'V-19876543', 'Sucre', 'Sucre', 'Altagracia', 'Casa Natal del Mariscal Sucre', '2026-11-27 10:30:00'),
+    ('cédula de identidad', 'V-26543210', 'Zulia', 'Maracaibo', 'Bolívar', 'Catedral de Maracaibo', '2026-11-30 09:50:00');
 
 -- Autor: Mauricio · RR-39, RR-40, RR-41, RR-42, RR-43, RR-44, RR-52
 INSERT INTO incidencia (numero_reporte, fecha_hora_deteccion, fecha_estimada_resolucion, narrativa, estado, severidad, fecha_prorroga, justificacion, id_generador, hito_estado, hito_municipio, hito_parroquia, hito_nombre, via_estado, via_municipio, via_nombre, tramo_inicio_latitud, tramo_inicio_longitud, tramo_fin_latitud, tramo_fin_longitud, rif_verifica, rif_cierra) VALUES
@@ -4314,7 +4740,19 @@ INSERT INTO incidencia (numero_reporte, fecha_hora_deteccion, fecha_estimada_res
     (5, '2026-12-05 07:45', '2027-02-08', 'Sendero resbaladizo por lluvias, riesgo de caída en el tramo de escalinatas.', 'preliminar', 'medio', NULL, NULL, 21, NULL, NULL, NULL, NULL, 'Mérida', 'Libertador', 'Sendero Sierra Nevada', 8.557, -71.088, 8.5545, -71.07, NULL, NULL),
     (6, '2026-11-06 10:00', '2026-11-13', 'Rotura de tubería que inundó el área de acceso a la capilla.', 'resuelto', 'medio', NULL, NULL, 11, 'Mérida', 'Rangel', 'San Rafael', 'Capilla de Piedra de San Rafael de Mucuchíes', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'G-20000404-3', 'G-20000404-3'),
     (7, '2026-10-18 14:00', '2026-11-02', 'Árbol caído sobre la vía hacia Los Médanos.', 'resuelto', 'bajo', NULL, NULL, 23, NULL, NULL, NULL, NULL, 'Falcón', 'Miranda', 'Av. Los Médanos', 11.415, -69.68, 11.418, -69.676, 'G-20000505-4', 'G-20000505-4'),
-    (8, '2026-12-02 13:20', '2027-02-03', 'Pintura vandálica en la fachada.', 'activo', 'bajo', '2027-02-24', 'Se espera la autorización para la restauración.', 28, 'Zulia', 'Maracaibo', 'Bolívar', 'Catedral de Maracaibo', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'G-20000202-1', NULL);
+    (8, '2026-12-02 13:20', '2027-02-03', 'Pintura vandálica en la fachada.', 'activo', 'bajo', '2027-02-24', 'Se espera la autorización para la restauración.', 28, 'Zulia', 'Maracaibo', 'Bolívar', 'Catedral de Maracaibo', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'G-20000202-1', NULL),
+    (9, '2026-11-25 09:00', '2027-03-15', 'Filtraciones en el techo que dañan la fachada de la casa.', 'activo', 'crítico', NULL, NULL, 31, 'Falcón', 'Miranda', 'Santa Ana', 'Casa de las Ventanas de Hierro', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'G-20000505-4', NULL),
+    (10, '2026-11-18 06:40', '2027-02-10', 'Deslizamiento de tierra que ocupa un canal de la carretera.', 'activo', 'crítico', '2027-03-10', 'Las lluvias retrasaron la remoción del material.', 22, NULL, NULL, NULL, NULL, 'Mérida', 'Rangel', 'Carretera Trasandina', 8.812, -70.93, 8.806, -70.905, 'G-20000404-3', NULL),
+    (11, '2026-12-05 18:10', '2027-02-01', 'Reflectores apagados en la base del obelisco.', 'preliminar', 'bajo', NULL, NULL, 33, 'Lara', 'Iribarren', 'Concepción', 'Obelisco de Barquisimeto', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+    (12, '2026-12-03 12:30', '2027-02-06', 'Ramas caídas y neblina densa en las curvas altas.', 'preliminar', 'medio', NULL, NULL, 14, NULL, NULL, NULL, NULL, 'Aragua', 'Girardot', 'Carretera Maracay - Choroní', 10.341, -67.69, 10.352, -67.682, NULL, NULL),
+    (13, '2026-10-22 08:00', '2026-11-05', 'Hundimiento del pavimento frente a la estación del metro.', 'resuelto', 'medio', '2026-11-12', 'Se amplió la reparación del colector.', 38, NULL, NULL, NULL, NULL, 'Carabobo', 'Valencia', 'Av. Bolívar Norte', 10.1752, -68.0047, 10.178, -68.0044, 'G-20000808-7', 'G-20000808-7'),
+    (14, '2026-11-17 10:40', '2026-11-24', 'Fallas eléctricas en la nave lateral de la catedral.', 'resuelto', 'bajo', NULL, NULL, 8, 'Lara', 'Iribarren', 'Catedral', 'Catedral de Barquisimeto', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'G-20000707-6', 'G-20000707-6'),
+    (15, '2026-11-30 10:00', '2027-04-30', 'Restauración de la muralla norte; el acceso al mirador está cerrado.', 'activo', 'medio', NULL, NULL, 38, 'Carabobo', 'Puerto Cabello', 'Fraternidad', 'Fortín Solano', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'G-20000808-7', NULL),
+    (16, '2026-11-20 07:30', '2027-02-18', 'Huecos profundos en la calzada; se recomienda vehículo 4x4.', 'activo', 'medio', NULL, NULL, 24, NULL, NULL, NULL, NULL, 'Bolívar', 'Gran Sabana', 'Carretera Troncal 10', 4.72, -61.08, 4.69, -61.1, 'G-20000202-1', NULL),
+    (17, '2026-12-02 09:10', '2027-01-30', 'Desechos acumulados en el sendero que rodea la laguna.', 'preliminar', 'bajo', NULL, NULL, 17, 'Mérida', 'Rangel', 'Apartaderos', 'Laguna de Mucubají', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+    (18, '2026-10-10 16:00', '2026-10-25', 'Cables eléctricos caídos sobre la calle.', 'resuelto', 'crítico', NULL, NULL, 23, NULL, NULL, NULL, NULL, 'Falcón', 'Miranda', 'Calle Colón', 11.4043, -69.6738, 11.405, -69.6729, 'G-20000505-4', 'G-20000505-4'),
+    (19, '2026-11-26 11:20', '2027-01-29', 'Semáforos sin servicio en dos cruces de la avenida.', 'activo', 'bajo', '2027-02-26', 'Los repuestos llegan en febrero.', 32, NULL, NULL, NULL, NULL, 'Zulia', 'Maracaibo', 'Av. 5 de Julio', 10.665, -71.62, 10.664, -71.611, 'G-20000606-5', NULL),
+    (20, '2026-12-05 11:00', '2027-01-31', 'Grieta en una viga del corredor principal de la casa.', 'preliminar', 'crítico', NULL, NULL, 3, 'Carabobo', 'Valencia', 'Catedral', 'Casa Páez', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 
 COMMIT;
 
@@ -4340,7 +4778,21 @@ INSERT INTO evaluacion (codigo_resena, calificacion, indice_seguridad, fecha_emi
     ('RES-0013', 4, 3, '2026-11-08', 'Bonito pueblo, algo concurrido.', TRUE, 'cédula de identidad', 'V-25678901', NULL, NULL, NULL, 'Miranda', 'El Hatillo', 'El Hatillo', 'Casco Histórico de El Hatillo'),
     ('RES-0014', 3, 2, '2026-09-06', 'El acceso al salto fue difícil.', TRUE, 'cédula de identidad', 'V-17321098', NULL, NULL, NULL, 'Bolívar', 'Gran Sabana', 'Santa Elena de Uairén', 'Salto Ángel'),
     ('RES-0015', 4, 4, '2026-11-14', 'Plaza muy cuidada.', TRUE, 'cédula de identidad', 'V-18234567', NULL, NULL, NULL, 'Distrito Capital', 'Libertador', 'Catedral', 'Plaza Bolívar de Caracas'),
-    ('RES-0016', 5, 4, '2026-11-17', 'Muy buena atención en la catedral.', TRUE, 'cédula de identidad', 'V-21654987', NULL, NULL, NULL, 'Falcón', 'Miranda', 'Santa Ana', 'Catedral de Coro');
+    ('RES-0016', 5, 4, '2026-11-17', 'Muy buena atención en la catedral.', TRUE, 'cédula de identidad', 'V-21654987', NULL, NULL, NULL, 'Falcón', 'Miranda', 'Santa Ana', 'Catedral de Coro'),
+    ('RES-0017', 5, 4, '2026-11-18', 'La visita a los templos estuvo muy bien guiada.', TRUE, 'cédula de identidad', 'V-24012345', 'Lara', 'Iribarren', 'Barquisimeto Devota y Musical', NULL, NULL, NULL, NULL),
+    ('RES-0018', 4, 3, '2026-11-22', 'Buena ruta; el tramo del obelisco necesita más señales.', TRUE, 'cédula de identidad', 'V-21654987', 'Lara', 'Iribarren', 'Barquisimeto Devota y Musical', NULL, NULL, NULL, NULL),
+    ('RES-0019', 5, 5, '2026-11-20', 'El Campo de Carabobo emociona.', TRUE, 'cédula de identidad', 'V-25678901', 'Carabobo', 'Valencia', 'Valencia y Campo de Carabobo', NULL, NULL, NULL, NULL),
+    ('RES-0020', 4, 4, '2026-11-21', 'Historia bien contada y traslado puntual.', TRUE, 'pasaporte', 'P-BR8821345', 'Carabobo', 'Valencia', 'Valencia y Campo de Carabobo', NULL, NULL, NULL, NULL),
+    ('RES-0021', 5, 5, '2026-12-05', 'Arquitectura y comida que me recordaron a mi tierra.', TRUE, 'pasaporte', 'P-DE3390876', 'Aragua', 'Tovar', 'Colonia Tovar y su Herencia Alemana', NULL, NULL, NULL, NULL),
+    ('RES-0022', 3, 4, '2026-11-26', 'Bonita ciudad, aunque hubo mucha espera en el teleférico.', TRUE, 'pasaporte', 'P-IT7743210', 'Mérida', 'Libertador', 'Mérida Colonial y Teleférico', NULL, NULL, NULL, NULL),
+    ('RES-0023', 4, 4, '2026-11-26', 'Los castillos se recorren bien en una mañana.', TRUE, 'cédula de identidad', 'V-23890123', 'Nueva Esparta', 'Maneiro', 'Castillos de Margarita', NULL, NULL, NULL, NULL),
+    ('RES-0024', 5, 5, '2026-11-18', 'La Catedral de Barquisimeto tiene un diseño único.', TRUE, 'cédula de identidad', 'V-24012345', NULL, NULL, NULL, 'Lara', 'Iribarren', 'Catedral', 'Catedral de Barquisimeto'),
+    ('RES-0025', 4, 4, '2026-11-18', 'Santuario ordenado y con buena atención.', TRUE, 'cédula de identidad', 'V-24012345', NULL, NULL, NULL, 'Lara', 'Iribarren', 'Santa Rosa', 'Santuario de la Divina Pastora'),
+    ('RES-0026', 4, 3, '2026-11-20', 'Casa Páez conserva murales muy interesantes.', TRUE, 'cédula de identidad', 'V-25678901', NULL, NULL, NULL, 'Carabobo', 'Valencia', 'Catedral', 'Casa Páez'),
+    ('RES-0027', 5, 5, '2026-11-21', 'El cambio de guardia vale la visita.', TRUE, 'pasaporte', 'P-BR8821345', NULL, NULL, NULL, 'Carabobo', 'Libertador', 'Tocuyito', 'Campo de Carabobo'),
+    ('RES-0028', 2, 3, '2026-11-22', 'De noche falta iluminación en el obelisco.', TRUE, 'cédula de identidad', 'V-21654987', NULL, NULL, NULL, 'Lara', 'Iribarren', 'Concepción', 'Obelisco de Barquisimeto'),
+    ('RES-0029', 5, 4, '2026-11-28', 'La casa natal está muy bien conservada.', TRUE, 'cédula de identidad', 'V-19876543', NULL, NULL, NULL, 'Sucre', 'Sucre', 'Altagracia', 'Casa Natal del Mariscal Sucre'),
+    ('RES-0030', 3, 4, '2026-12-01', 'La fachada tenía pintadas, pero el interior es hermoso.', TRUE, 'cédula de identidad', 'V-26543210', NULL, NULL, NULL, 'Zulia', 'Maracaibo', 'Bolívar', 'Catedral de Maracaibo');
 
 COMMIT;
 
@@ -4712,7 +5164,7 @@ SELECT rif, razon_social, categoria_comercial, latitud, longitud, hora_apertura,
 -- la cuenta de la sesión.
 -- Autor: Luis
 CREATE VIEW va_sesion AS
-SELECT 'guia' AS rol, num_registro_turistico AS identificador, num_registro_turistico AS clave1,
+SELECT 'guia' AS rol, num_registro_turistico || ' ' || codigo_licencia AS identificador, num_registro_turistico AS clave1,
        codigo_licencia AS clave2, num_registro_turistico AS etiqueta, codigo_licencia AS etiqueta2,
        id_generador, id_validador
   FROM guia
@@ -4996,6 +5448,10 @@ SELECT p.codigo_terminal, p.nombre AS parada, p.nombre_modalidad AS modalidad, p
 --  · La aplicación se conecta con u_app: lee vistas y ejecuta procedimientos, sin
 --    ningún permiso sobre las tablas. Los procedimientos trabajan con los
 --    permisos de su dueño (SECURITY DEFINER).
+--  · Privilegios de sistema (conectarse, crear objetos) en la sección 3 y
+--    privilegios sobre objetos en las siguientes. A PUBLIC (cualquier cuenta) no
+--    le queda ninguno de los que PostgreSQL da por defecto sobre el esquema, la
+--    conexión a la base y la ejecución de rutinas.
 --  · Las contraseñas de este archivo son de desarrollo: se cambian con
 --    ALTER USER <cuenta> WITH PASSWORD '...' y no se usan en producción.
 -- =============================================================================
@@ -5003,6 +5459,21 @@ SELECT p.codigo_terminal, p.nombre AS parada, p.nombre_modalidad AS modalidad, p
 -- -----------------------------------------------------------------------------
 -- 1. Limpieza para poder ejecutar el script varias veces
 -- -----------------------------------------------------------------------------
+-- Un rol con privilegios otorgados no se puede borrar: primero se le quitan.
+DO $$
+DECLARE
+    r RECORD;
+BEGIN
+    FOR r IN (SELECT rolname FROM pg_roles
+               WHERE rolname IN ('rol_administrador', 'rol_institucion', 'rol_comercio', 'rol_guia',
+                                 'rol_visitante', 'rol_reportes', 'rol_app')) LOOP
+        EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM %I', r.rolname);     -- excepción: SQL dinámico, el rol puede no existir todavía
+        EXECUTE format('REVOKE ALL ON ALL ROUTINES IN SCHEMA public FROM %I', r.rolname);   -- excepción: SQL dinámico, el rol puede no existir todavía
+        EXECUTE format('REVOKE ALL ON SCHEMA public FROM %I', r.rolname);                   -- excepción: SQL dinámico, el rol puede no existir todavía
+        EXECUTE format('REVOKE ALL ON DATABASE %I FROM %I', current_database(), r.rolname); -- excepción: SQL dinámico, el nombre de la base no es fijo
+    END LOOP;
+END $$;
+
 DROP USER IF EXISTS u_administrador;   -- excepción: IF EXISTS para poder ejecutar el script varias veces
 DROP USER IF EXISTS u_institucion;     -- excepción: IF EXISTS para poder ejecutar el script varias veces
 DROP USER IF EXISTS u_comercio;        -- excepción: IF EXISTS para poder ejecutar el script varias veces
@@ -5046,7 +5517,33 @@ GRANT rol_reportes      TO u_reportes;
 GRANT rol_app           TO u_app;
 
 -- -----------------------------------------------------------------------------
--- 3. Administrador: todas las tablas
+-- 3. Privilegios de sistema
+--      Oracle                                PostgreSQL
+--      CREATE SESSION                        CONNECT sobre la base de datos
+--      CREATE TABLE / VIEW / PROCEDURE       CREATE sobre el esquema
+--      (no existe)                           USAGE sobre el esquema: ver sus objetos
+--    Todos los roles se conectan y usan el esquema; solo el administrador crea.
+-- -----------------------------------------------------------------------------
+REVOKE ALL ON SCHEMA public FROM PUBLIC;   -- excepción: PUBLIC, PostgreSQL le da el uso del esquema por defecto
+GRANT USAGE ON SCHEMA public               -- excepción: USAGE, sin él un rol no ve los objetos del esquema
+   TO rol_administrador, rol_institucion, rol_comercio, rol_guia, rol_visitante, rol_reportes, rol_app;
+GRANT CREATE ON SCHEMA public TO rol_administrador;
+
+DO $$
+BEGIN
+    EXECUTE format('REVOKE CONNECT ON DATABASE %I FROM PUBLIC', current_database());   -- excepción: SQL dinámico, el nombre de la base no es fijo
+    EXECUTE format('GRANT CONNECT ON DATABASE %I TO rol_administrador, rol_institucion, rol_comercio, rol_guia, rol_visitante, rol_reportes, rol_app', current_database());   -- excepción: SQL dinámico, el nombre de la base no es fijo
+END $$;
+
+-- PostgreSQL deja que cualquier cuenta ejecute las rutinas. Se le quita a PUBLIC,
+-- en las que ya existen y en las que se creen después, para que solo valgan los
+-- GRANT EXECUTE de este archivo. La segunda orden no lleva IN SCHEMA: con él no
+-- tiene efecto, porque el permiso por defecto es de toda la base.
+REVOKE EXECUTE ON ALL ROUTINES IN SCHEMA public FROM PUBLIC;             -- excepción: PUBLIC, EXECUTE abierto por defecto
+ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON ROUTINES FROM PUBLIC;         -- excepción: PUBLIC, EXECUTE abierto por defecto
+
+-- -----------------------------------------------------------------------------
+-- 4. Administrador: todas las tablas y rutinas
 -- -----------------------------------------------------------------------------
 GRANT SELECT, INSERT, UPDATE, DELETE
    ON estado, municipio, parroquia, categoria, hito, horario_visita, clasificado_en, evento, programa,
@@ -5057,8 +5554,12 @@ GRANT SELECT, INSERT, UPDATE, DELETE
       experiencia, incluye, integra, credencial, incidencia, evaluacion
    TO rol_administrador;
 
+-- Al escribir en las tablas, sus triggers llaman a las funciones de apoyo. Incluye
+-- sp_vencer_credenciales_expiradas, que solo ejecuta el administrador.
+GRANT EXECUTE ON ALL ROUTINES IN SCHEMA public TO rol_administrador;   -- excepción: ON ALL, para no enumerar todas las rutinas
+
 -- -----------------------------------------------------------------------------
--- 4. Lectura: vistas públicas para todos los actores y la aplicación
+-- 5. Lectura: vistas públicas para todos los actores y la aplicación
 -- -----------------------------------------------------------------------------
 GRANT SELECT
    ON va_territorio, va_categoria, va_modalidad, va_idioma, va_hito_evento, va_hito_parada, va_anclaje,
@@ -5069,6 +5570,10 @@ GRANT SELECT
       vc04_valoraciones_ruta, vc05_anclajes_cercanos, vc06_paradas_ruta, vc07_experiencias_vigentes
    TO rol_administrador, rol_institucion, rol_comercio, rol_guia, rol_visitante, rol_app;
 
+-- vc03, vc05 y va_hito_parada calculan distancias con esta función, y PostgreSQL
+-- la ejecuta con los permisos de quien consulta la vista.
+GRANT EXECUTE ON FUNCTION fn_distancia_km TO rol_institucion, rol_comercio, rol_guia, rol_visitante, rol_app;
+
 -- Reportes: la institución, el rol de reportes y la aplicación.
 GRANT SELECT
    ON vr01_afluencia, vr02_conservacion_hitos, vr03_demanda_servicios, vr04_incidencias,
@@ -5077,6 +5582,7 @@ GRANT SELECT
 
 -- Validación de credenciales: quienes las canjean y la aplicación.
 GRANT SELECT ON vc07_credencial TO rol_administrador, rol_comercio, rol_guia, rol_app;
+GRANT EXECUTE ON FUNCTION fn_validar_credencial TO rol_comercio, rol_guia, rol_app;
 
 -- Vistas con datos propios de cada cuenta: solo la aplicación, que las filtra
 -- con la sesión iniciada.
@@ -5086,7 +5592,7 @@ GRANT SELECT
    TO rol_app;
 
 -- -----------------------------------------------------------------------------
--- 5. Institución: administra el patrimonio y la red de movilidad
+-- 6. Institución: administra el patrimonio y la red de movilidad
 -- -----------------------------------------------------------------------------
 GRANT SELECT
    ON estado, municipio, parroquia, categoria, hito, horario_visita, clasificado_en, evento, programa,
@@ -5111,7 +5617,7 @@ GRANT EXECUTE ON PROCEDURE
    TO rol_institucion;
 
 -- -----------------------------------------------------------------------------
--- 6. Comercio: sus servicios, sus experiencias y el canje de credenciales
+-- 7. Comercio: sus servicios, sus experiencias y el canje de credenciales
 -- -----------------------------------------------------------------------------
 GRANT EXECUTE ON PROCEDURE
       sp_registrar_servicio, sp_modificar_servicio, sp_eliminar_servicio, sp_crear_experiencia,
@@ -5120,7 +5626,7 @@ GRANT EXECUTE ON PROCEDURE
    TO rol_comercio;
 
 -- -----------------------------------------------------------------------------
--- 7. Guía: sus experiencias, el canje de credenciales y los reportes de incidencias
+-- 8. Guía: sus experiencias, el canje de credenciales y los reportes de incidencias
 -- -----------------------------------------------------------------------------
 GRANT EXECUTE ON PROCEDURE
       sp_crear_experiencia, sp_agregar_hito_experiencia, sp_agregar_servicio_experiencia, sp_canjear_credencial,
@@ -5129,7 +5635,7 @@ GRANT EXECUTE ON PROCEDURE
    TO rol_guia;
 
 -- -----------------------------------------------------------------------------
--- 8. Visitante: sus rutas, historial, credenciales, evaluaciones e incidencias
+-- 9. Visitante: sus rutas, historial, credenciales, evaluaciones e incidencias
 -- -----------------------------------------------------------------------------
 GRANT EXECUTE ON PROCEDURE
       sp_crear_ruta_dinamica, sp_agregar_hito_ruta, sp_agregar_modalidad_ruta, sp_registrar_paso,
@@ -5139,15 +5645,17 @@ GRANT EXECUTE ON PROCEDURE
    TO rol_visitante;
 
 -- -----------------------------------------------------------------------------
--- 9. Aplicación web: ejecuta los procedimientos que usan sus pantallas
+-- 10. Aplicación web: ejecuta los procedimientos que usan sus pantallas
 -- -----------------------------------------------------------------------------
-GRANT EXECUTE ON FUNCTION fn_login, fn_validar_credencial TO rol_app;
+GRANT EXECUTE ON FUNCTION fn_login TO rol_app;
 
 GRANT EXECUTE ON PROCEDURE
       sp_registrar_estado, sp_registrar_municipio, sp_agregar_parroquia, sp_renombrar_territorio,
       sp_eliminar_territorio, sp_registrar_via, sp_modificar_via, sp_eliminar_via, sp_agregar_modalidad_via,
       sp_quitar_modalidad_via, sp_agregar_tridimensionalidad, sp_quitar_tridimensionalidad,
       sp_agregar_catalogo, sp_renombrar_catalogo, sp_eliminar_catalogo,
+      sp_registrar_hito, sp_registrar_evento, sp_registrar_parada, sp_agregar_via_parada,
+      sp_crear_ruta_fija, sp_agregar_parada_ruta,
       sp_crear_ruta_dinamica, sp_agregar_hito_ruta, sp_agregar_modalidad_ruta,
       sp_registrar_paso, sp_modificar_paso, sp_eliminar_paso,
       sp_registrar_recorrido, sp_modificar_recorrido, sp_eliminar_recorrido,
@@ -5162,7 +5670,7 @@ GRANT EXECUTE ON PROCEDURE
    TO rol_app;
 
 -- -----------------------------------------------------------------------------
--- 10. Revocación explícita: ningún rol distinto del administrador toca las
+-- 11. Revocación explícita: ningún rol distinto del administrador toca las
 --     tablas que guardan contraseñas.
 -- -----------------------------------------------------------------------------
 REVOKE ALL ON visitante, guia, comercio, institucion

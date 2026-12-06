@@ -15,6 +15,11 @@
 --  con los permisos del dueño, como los «definer rights» de Oracle): el usuario
 --  de la aplicación no tiene permisos sobre las tablas.
 --  Los mensajes de error empiezan por el número de la restricción (RR-xx).
+--  Los procedimientos de varios pasos avisan del fallo en su sección EXCEPTION y
+--  vuelven a lanzar el error con RAISE: el bloque deshace lo que hizo y quien
+--  llamó recibe el mensaje original. No usan COMMIT ni ROLLBACK porque en
+--  PostgreSQL un procedimiento SECURITY DEFINER no puede terminar la transacción;
+--  la confirma o la deshace quien lo llama.
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
@@ -327,6 +332,10 @@ BEGIN
             p_elevacion, p_estado_operativo, p_libre_acceso);
     INSERT INTO clasificado_en (hito_estado, hito_municipio, hito_parroquia, hito_nombre, nombre_categoria)
     VALUES (p_estado, p_municipio, p_parroquia, p_nombre, p_categoria);
+EXCEPTION
+    WHEN OTHERS THEN
+        RAISE NOTICE 'sp_registrar_hito falló: %', SQLERRM;
+        RAISE;
 END $$;
 
 -- RR-08: el evento se registra con el primer hito donde se programa.
@@ -891,6 +900,10 @@ BEGIN
                           p_h2_estado, p_h2_municipio, p_h2_parroquia, p_h2_nombre,
                           p_via_estado, p_via_municipio, p_via_nombre, p_categoria);
     INSERT INTO fija (ruta_estado, ruta_municipio, ruta_nombre) VALUES (p_h1_estado, p_h1_municipio, p_nombre);
+EXCEPTION
+    WHEN OTHERS THEN
+        RAISE NOTICE 'sp_crear_ruta_fija falló: %', SQLERRM;
+        RAISE;
 END $$;
 
 -- RR-17 a RR-22 y RR-50: ruta dinámica armada por un visitante, con su primera
@@ -912,6 +925,10 @@ BEGIN
     VALUES (p_h1_estado, p_h1_municipio, p_nombre, p_tipo_doc, p_num_doc);
     INSERT INTO prefiere (ruta_estado, ruta_municipio, ruta_nombre, nombre_modalidad)
     VALUES (p_h1_estado, p_h1_municipio, p_nombre, p_modalidad);
+EXCEPTION
+    WHEN OTHERS THEN
+        RAISE NOTICE 'sp_crear_ruta_dinamica falló: %', SQLERRM;
+        RAISE;
 END $$;
 
 -- Revisa que la ruta sea una ruta dinámica del visitante que la modifica.
@@ -1157,7 +1174,8 @@ END $$;
 
 -- Inicio de sesión: compara el hash de la contraseña. El rol de la institución
 -- en la aplicación se llama «ente». El visitante se identifica con su tipo y su
--- número de documento ('pasaporte X123'): el número solo no es clave.
+-- número de documento ('pasaporte X123') y el guía con su registro turístico y
+-- su licencia ('RNT-2301 LG-9001'): ninguno de esos datos es clave por sí solo.
 -- Autor: Luis
 CREATE OR REPLACE FUNCTION fn_login(p_rol VARCHAR, p_identificador VARCHAR, p_contrasena VARCHAR)
 RETURNS BOOLEAN LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
@@ -1166,7 +1184,8 @@ BEGIN
         RETURN EXISTS (SELECT 1 FROM visitante
                         WHERE tipo_documento || ' ' || numero_documento = p_identificador AND contrasena = p_contrasena);
     ELSIF p_rol = 'guia' THEN
-        RETURN EXISTS (SELECT 1 FROM guia WHERE num_registro_turistico = p_identificador AND contrasena = p_contrasena);
+        RETURN EXISTS (SELECT 1 FROM guia
+                        WHERE num_registro_turistico || ' ' || codigo_licencia = p_identificador AND contrasena = p_contrasena);
     ELSIF p_rol = 'comercio' THEN
         RETURN EXISTS (SELECT 1 FROM comercio WHERE rif = p_identificador AND contrasena = p_contrasena);
     ELSIF p_rol = 'ente' THEN
@@ -1366,11 +1385,15 @@ END $$;
 CREATE TRIGGER trg_incluye_insertar BEFORE INSERT ON incluye
     FOR EACH ROW EXECUTE FUNCTION fn_t_incluye_insertar();
 
+-- RR-35: la credencial se canjea una única vez; una canjeada no cambia de estado.
 -- RR-36 y RR-37: la hora del canje está dentro del horario de visita del hito
 -- (según el día) o del horario de atención del comercio.
 -- Autor: Luis
 CREATE OR REPLACE FUNCTION fn_t_credencial_canje() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    IF TG_OP = 'UPDATE' AND OLD.estado = 'canjeado' AND NEW.estado <> 'canjeado' THEN   -- excepción: TG_OP porque la función atiende INSERT y UPDATE
+        RAISE EXCEPTION 'RR-35: la credencial % ya fue canjeada y no puede cambiar de estado', OLD.codigo_verificacion;
+    END IF;
     IF NEW.fecha_hora_canje IS NOT NULL AND NEW.hito_nombre IS NOT NULL
        AND NOT fn_hito_renombrado(OLD.hito_estado, OLD.hito_municipio, OLD.hito_parroquia, OLD.hito_nombre)
        AND NOT EXISTS (SELECT 1 FROM horario_visita
@@ -1471,6 +1494,10 @@ BEGIN
         INSERT INTO integra (exp_titulo, exp_fecha_activacion, rif_comercio, nombre_servicio)
         VALUES (p_titulo, p_fecha_activacion, p_servicio_rif, p_servicio_nombre);
     END IF;
+EXCEPTION
+    WHEN OTHERS THEN
+        RAISE NOTICE 'sp_crear_experiencia falló: %', SQLERRM;
+        RAISE;
 END $$;
 
 -- Autor: Luis
@@ -1526,6 +1553,7 @@ END $$;
 -- Reserva de una experiencia: emite la credencial del primer hito (o del primer
 -- servicio) de la experiencia, con monto = precio × (1 − descuento / 100) ×
 -- beneficiarios. Valida el comercio de la experiencia o, si no valida, su guía.
+-- El grupo no supera el cupo máximo y la visita cae dentro de la vigencia.
 -- Autor: Luis
 CREATE OR REPLACE PROCEDURE sp_emitir_credencial_experiencia(p_tipo_doc VARCHAR, p_num_doc VARCHAR,
                                                              p_titulo VARCHAR, p_fecha_activacion DATE,
@@ -1541,6 +1569,10 @@ BEGIN
     SELECT * INTO v_exp FROM experiencia WHERE titulo = p_titulo AND fecha_activacion = p_fecha_activacion;
     IF v_exp.titulo IS NULL THEN
         RAISE EXCEPTION 'La experiencia % no existe', p_titulo;
+    ELSIF p_beneficiarios > v_exp.cupo_maximo THEN
+        RAISE EXCEPTION 'La experiencia % admite un máximo de % participantes por grupo', p_titulo, v_exp.cupo_maximo;
+    ELSIF p_fecha_visita < v_exp.fecha_activacion OR p_fecha_visita > v_exp.fecha_vencimiento THEN
+        RAISE EXCEPTION 'La visita (%) está fuera de la vigencia de la experiencia %', p_fecha_visita, p_titulo;
     END IF;
     SELECT id_validador INTO v_validador FROM comercio WHERE rif = v_exp.rif_comercio;
     IF v_validador IS NULL THEN
@@ -1565,6 +1597,10 @@ BEGIN
                                   p_fecha_visita + TIME '10:00', p_beneficiarios, v_monto, v_validador);
         RETURN;
     END LOOP;
+EXCEPTION
+    WHEN OTHERS THEN
+        RAISE NOTICE 'sp_emitir_credencial_experiencia falló: %', SQLERRM;
+        RAISE;
 END $$;
 
 -- Solo el titular cancela su credencial, y solo si está emitida.
@@ -1723,6 +1759,10 @@ BEGIN
             p_severidad, v_generador, p_hito_estado, p_hito_municipio, p_hito_parroquia, p_hito_nombre,
             p_via_estado, p_via_municipio, p_via_nombre, p_inicio_latitud, p_inicio_longitud,
             p_fin_latitud, p_fin_longitud, v_verifica);
+EXCEPTION
+    WHEN OTHERS THEN
+        RAISE NOTICE 'sp_reportar_incidencia falló: %', SQLERRM;
+        RAISE;
 END $$;
 
 -- Lee el estado de una incidencia y exige el estado esperado.
@@ -1899,4 +1939,8 @@ BEGIN
     VALUES ('RES-' || fn_cuatro_cifras(v_numero), p_calificacion, p_seguridad, CURRENT_DATE, p_opinion,   -- excepción: CURRENT_DATE como fecha de emisión
             p_tipo_doc, p_num_doc, p_ruta_estado, p_ruta_municipio, p_ruta_nombre,
             p_hito_estado, p_hito_municipio, p_hito_parroquia, p_hito_nombre);
+EXCEPTION
+    WHEN OTHERS THEN
+        RAISE NOTICE 'sp_registrar_evaluacion falló: %', SQLERRM;
+        RAISE;
 END $$;

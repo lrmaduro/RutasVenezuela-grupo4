@@ -5,6 +5,8 @@
 --    «debe fallar: RR-xx (texto)»  la base rechaza la operación con ese mensaje
 --                                  o con el nombre de esa restricción.
 --    «debe funcionar»              la operación termina sin error.
+--  Las pruebas de seguridad (sección 7) cambian de cuenta con SET ROLE y esperan
+--  el mensaje del servidor en inglés (permission denied ...).
 --  En psql los errores esperados se muestran y el script sigue. En pgAdmin se
 --  ejecuta bloque por bloque (seleccionar de BEGIN a ROLLBACK y F5).
 -- =============================================================================
@@ -24,8 +26,8 @@ ROLLBACK;
 
 -- debe funcionar: RR-01 y RR-02, estado nuevo con su municipio y parroquia, y su borrado en cascada
 BEGIN;
-CALL sp_registrar_estado('Lara', 'Iribarren', 'Catedral');
-CALL sp_eliminar_territorio('estado', NULL, NULL, 'Lara');
+CALL sp_registrar_estado('Yaracuy', 'San Felipe', 'San Felipe');
+CALL sp_eliminar_territorio('estado', NULL, NULL, 'Yaracuy');
 ROLLBACK;
 
 -- debe funcionar: cambiar el nombre de una parroquia, un municipio y un estado con hitos, rutas y evaluaciones
@@ -310,6 +312,16 @@ BEGIN;
 UPDATE credencial SET estado = 'canjeado' WHERE codigo_verificacion = 'CRD-2026-0004';
 ROLLBACK;
 
+-- debe fallar: RR-35 (ya fue canjeada y no puede cambiar de estado)
+BEGIN;
+UPDATE credencial SET estado = 'emitido', fecha_hora_canje = NULL WHERE codigo_verificacion = 'CRD-2026-0001';
+ROLLBACK;
+
+-- debe fallar: RR-35 (no se puede canjear: está canjeado)
+BEGIN;
+CALL sp_canjear_credencial(1, 'CRD-2026-0001');
+ROLLBACK;
+
 -- debe fallar: RR-36 (exp_credencial_r_36)
 BEGIN;
 UPDATE credencial SET fecha_hora_canje = '2026-11-15 10:42' WHERE codigo_verificacion = 'CRD-2026-0001';
@@ -343,10 +355,45 @@ CALL sp_cancelar_credencial('cédula de identidad', 'V-27345123', 'CRD-2026-0004
 CALL sp_vencer_credenciales_expiradas('2027-12-31', NULL);
 ROLLBACK;
 
+-- debe fallar: cupo (admite un máximo de 20 participantes por grupo)
+BEGIN;
+CALL sp_emitir_credencial_experiencia('cédula de identidad', 'V-18234567', 'Caracas Colonial con Café', '2026-11-02', '2027-01-15', CAST(21 AS SMALLINT));
+ROLLBACK;
+
+-- debe fallar: vigencia (está fuera de la vigencia de la experiencia)
+BEGIN;
+CALL sp_emitir_credencial_experiencia('cédula de identidad', 'V-18234567', 'Caracas Colonial con Café', '2026-11-02', '2027-04-01', CAST(2 AS SMALLINT));
+ROLLBACK;
+
+-- debe fallar: vigencia (está fuera de la vigencia de la experiencia)
+BEGIN;
+CALL sp_emitir_credencial_experiencia('cédula de identidad', 'V-18234567', 'Caracas Colonial con Café', '2026-11-02', '2026-11-01', CAST(2 AS SMALLINT));
+ROLLBACK;
+
+-- debe funcionar: grupo igual al cupo máximo y visita el último día de la vigencia
+BEGIN;
+CALL sp_emitir_credencial_experiencia('cédula de identidad', 'V-18234567', 'Caracas Colonial con Café', '2026-11-02', '2027-03-31', CAST(20 AS SMALLINT));
+ROLLBACK;
+
 -- debe funcionar: inicio de sesión con la contraseña de prueba
 BEGIN;
 SELECT fn_login('visitante', 'cédula de identidad V-18234567', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d') AS entra,
        fn_login('visitante', 'cédula de identidad V-18234567', 'sha256$otra') AS no_entra;
+ROLLBACK;
+
+-- debe funcionar: el guía entra con registro y licencia, y no solo con el registro
+BEGIN;
+DO $$
+DECLARE
+    v_hash guia.contrasena%TYPE;
+BEGIN
+    SELECT contrasena INTO v_hash FROM guia WHERE num_registro_turistico = 'RNT-2301' AND codigo_licencia = 'LG-9001';
+    IF NOT fn_login('guia', 'RNT-2301 LG-9001', v_hash) THEN
+        RAISE EXCEPTION 'El guía no entra con su registro y su licencia';
+    ELSIF fn_login('guia', 'RNT-2301', v_hash) THEN
+        RAISE EXCEPTION 'El guía entra solo con su registro';
+    END IF;
+END $$;
 ROLLBACK;
 
 -- =============================================================================
@@ -391,9 +438,9 @@ ROLLBACK;
 BEGIN;
 CALL sp_reportar_incidencia('visitante', 'cédula de identidad', 'V-18234567', '2026-12-05 10:00', '2028-01-15', 'Prueba', 'bajo',
                             'Zulia', 'Maracaibo', 'Bolívar', 'Teatro Baralt', NULL, NULL, NULL, NULL, NULL, NULL, NULL);
-CALL sp_verificar_incidencia('G-20000101-0', 9, 'medio');
-CALL sp_prorrogar_incidencia(9, '2028-02-15', 'Faltan materiales', 'medio');
-CALL sp_resolver_incidencia('G-20000101-0', 9);
+CALL sp_verificar_incidencia('G-20000101-0', 21, 'medio');
+CALL sp_prorrogar_incidencia(21, '2028-02-15', 'Faltan materiales', 'medio');
+CALL sp_resolver_incidencia('G-20000101-0', 21);
 ROLLBACK;
 
 -- debe funcionar: REP-07 cuenta una incidencia nueva en la vía (con su tramo) de la parada BUS-COR-01
@@ -476,4 +523,152 @@ SELECT * FROM vr04_incidencias;
 SELECT * FROM vr05_desempeno_rutas;
 SELECT * FROM vr06_experiencias;
 SELECT * FROM vr07_disponibilidad_paradas;
+ROLLBACK;
+
+-- =============================================================================
+-- 7. SEGURIDAD · Autor: Mauricio
+-- =============================================================================
+-- debe fallar: seguridad (permission denied for procedure sp_eliminar_territorio)
+BEGIN;
+SET ROLE u_visitante;
+CALL sp_eliminar_territorio('estado', NULL, NULL, 'Zulia');
+ROLLBACK;
+
+-- debe fallar: seguridad (permission denied for table hito)
+BEGIN;
+SET ROLE u_visitante;
+SELECT * FROM hito;
+ROLLBACK;
+
+-- debe fallar: seguridad (permission denied for schema public)
+BEGIN;
+SET ROLE u_visitante;
+CREATE TABLE tabla_de_prueba (codigo INTEGER);
+ROLLBACK;
+
+-- debe funcionar: el visitante lee las vistas (también las que calculan distancias) y reporta una incidencia
+BEGIN;
+SET ROLE u_visitante;
+SELECT * FROM vc01_ficha_hito;
+SELECT * FROM vc03_servicios_recorrido;
+SELECT * FROM vc05_anclajes_cercanos;
+SELECT * FROM va_hito_parada;
+CALL sp_reportar_incidencia('visitante', 'cédula de identidad', 'V-18234567', '2026-12-05 10:00', '2028-01-15', 'Prueba', 'bajo',
+                            'Zulia', 'Maracaibo', 'Bolívar', 'Teatro Baralt', NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+ROLLBACK;
+
+-- debe funcionar: la cuenta de reportes lee los siete reportes
+BEGIN;
+SET ROLE u_reportes;
+SELECT * FROM vr01_afluencia;
+SELECT * FROM vr02_conservacion_hitos;
+SELECT * FROM vr03_demanda_servicios;
+SELECT * FROM vr04_incidencias;
+SELECT * FROM vr05_desempeno_rutas;
+SELECT * FROM vr06_experiencias;
+SELECT * FROM vr07_disponibilidad_paradas;
+ROLLBACK;
+
+-- debe fallar: seguridad (permission denied for view vc01_ficha_hito)
+BEGIN;
+SET ROLE u_reportes;
+SELECT * FROM vc01_ficha_hito;
+ROLLBACK;
+
+-- debe fallar: seguridad (permission denied for table credencial)
+BEGIN;
+SET ROLE u_reportes;
+SELECT * FROM credencial;
+ROLLBACK;
+
+-- debe fallar: seguridad (permission denied for function fn_login)
+BEGIN;
+SET ROLE u_reportes;
+SELECT fn_login('guia', 'RNT-2301 LG-9001', 'sha256$otra');
+ROLLBACK;
+
+-- debe fallar: seguridad (permission denied for table visitante)
+BEGIN;
+SET ROLE u_app;
+SELECT * FROM visitante;
+ROLLBACK;
+
+-- debe fallar: seguridad (permission denied for table hito)
+BEGIN;
+SET ROLE u_app;
+SELECT * FROM hito;
+ROLLBACK;
+
+-- debe fallar: seguridad (permission denied for procedure sp_vencer_credenciales_expiradas)
+BEGIN;
+SET ROLE u_app;
+CALL sp_vencer_credenciales_expiradas('2027-12-31', NULL);
+ROLLBACK;
+
+-- debe funcionar: la aplicación lee las vistas, inicia sesión y ejecuta los procedimientos de registro
+BEGIN;
+SET ROLE u_app;
+SELECT * FROM va_sesion;
+SELECT * FROM va_ruta;
+SELECT * FROM va_hito_parada;
+SELECT * FROM vc07_credencial;
+SELECT fn_login('guia', 'RNT-2301 LG-9001', 'sha256$otra');
+CALL sp_registrar_hito('Zulia', 'Maracaibo', 'Bolívar', 'Hito de prueba', 10.64, -71.61, 6, 'disponible', TRUE, 'urbano');
+CALL sp_registrar_evento('Evento de prueba', '2027-01-10', '2027-01-11', 'Zulia', 'Maracaibo', 'Bolívar', 'Hito de prueba');
+ROLLBACK;
+
+-- debe fallar: seguridad (permission denied for table visitante)
+BEGIN;
+SET ROLE u_institucion;
+SELECT contrasena FROM visitante;
+ROLLBACK;
+
+-- debe fallar: seguridad (permission denied for table guia)
+BEGIN;
+SET ROLE u_institucion;
+SELECT contrasena FROM guia;
+ROLLBACK;
+
+-- debe fallar: seguridad (permission denied for table comercio)
+BEGIN;
+SET ROLE u_institucion;
+SELECT contrasena FROM comercio;
+ROLLBACK;
+
+-- debe fallar: seguridad (permission denied for table institucion)
+BEGIN;
+SET ROLE u_institucion;
+SELECT contrasena FROM institucion;
+ROLLBACK;
+
+-- debe fallar: seguridad (permission denied for table institucion)
+BEGIN;
+SET ROLE u_institucion;
+UPDATE institucion SET contrasena = 'sha256$otra';
+ROLLBACK;
+
+-- debe funcionar: la institución administra el patrimonio en las tablas y con procedimientos
+BEGIN;
+SET ROLE u_institucion;
+UPDATE hito SET estado_operativo = 'en restauración' WHERE nombre = 'Catedral de Caracas';
+DELETE FROM clasificado_en WHERE hito_nombre = 'Catedral de Caracas' AND nombre_categoria = 'religioso';
+UPDATE parada SET estado_operativo = 'en mantenimiento' WHERE codigo_terminal = 'BUS-MCY-01';
+UPDATE parada SET estado_operativo = 'activa' WHERE codigo_terminal = 'BUS-MCY-01';
+CALL sp_agregar_catalogo('categoria', 'categoría de prueba');
+ROLLBACK;
+
+-- debe funcionar: el administrador escribe en las tablas (con sus triggers), vence credenciales y crea una tabla
+BEGIN;
+SET ROLE u_administrador;
+UPDATE credencial SET cantidad_beneficiarios = 1 WHERE codigo_verificacion = 'CRD-2026-0001';
+UPDATE estado SET nombre = 'Estado Zulia' WHERE nombre = 'Zulia';
+CALL sp_vencer_credenciales_expiradas('2027-12-31', NULL);
+CREATE TABLE tabla_de_prueba (codigo INTEGER);
+ROLLBACK;
+
+-- debe fallar: seguridad (permission denied for function fn_nueva)
+BEGIN;
+CREATE FUNCTION fn_nueva() RETURNS INTEGER LANGUAGE plpgsql AS $$ BEGIN RETURN 1; END $$;
+SET ROLE u_visitante;
+SELECT fn_nueva();
 ROLLBACK;

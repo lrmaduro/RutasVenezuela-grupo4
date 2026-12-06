@@ -10,6 +10,10 @@
 --  · La aplicación se conecta con u_app: lee vistas y ejecuta procedimientos, sin
 --    ningún permiso sobre las tablas. Los procedimientos trabajan con los
 --    permisos de su dueño (SECURITY DEFINER).
+--  · Privilegios de sistema (conectarse, crear objetos) en la sección 3 y
+--    privilegios sobre objetos en las siguientes. A PUBLIC (cualquier cuenta) no
+--    le queda ninguno de los que PostgreSQL da por defecto sobre el esquema, la
+--    conexión a la base y la ejecución de rutinas.
 --  · Las contraseñas de este archivo son de desarrollo: se cambian con
 --    ALTER USER <cuenta> WITH PASSWORD '...' y no se usan en producción.
 -- =============================================================================
@@ -17,6 +21,21 @@
 -- -----------------------------------------------------------------------------
 -- 1. Limpieza para poder ejecutar el script varias veces
 -- -----------------------------------------------------------------------------
+-- Un rol con privilegios otorgados no se puede borrar: primero se le quitan.
+DO $$
+DECLARE
+    r RECORD;
+BEGIN
+    FOR r IN (SELECT rolname FROM pg_roles
+               WHERE rolname IN ('rol_administrador', 'rol_institucion', 'rol_comercio', 'rol_guia',
+                                 'rol_visitante', 'rol_reportes', 'rol_app')) LOOP
+        EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM %I', r.rolname);     -- excepción: SQL dinámico, el rol puede no existir todavía
+        EXECUTE format('REVOKE ALL ON ALL ROUTINES IN SCHEMA public FROM %I', r.rolname);   -- excepción: SQL dinámico, el rol puede no existir todavía
+        EXECUTE format('REVOKE ALL ON SCHEMA public FROM %I', r.rolname);                   -- excepción: SQL dinámico, el rol puede no existir todavía
+        EXECUTE format('REVOKE ALL ON DATABASE %I FROM %I', current_database(), r.rolname); -- excepción: SQL dinámico, el nombre de la base no es fijo
+    END LOOP;
+END $$;
+
 DROP USER IF EXISTS u_administrador;   -- excepción: IF EXISTS para poder ejecutar el script varias veces
 DROP USER IF EXISTS u_institucion;     -- excepción: IF EXISTS para poder ejecutar el script varias veces
 DROP USER IF EXISTS u_comercio;        -- excepción: IF EXISTS para poder ejecutar el script varias veces
@@ -60,7 +79,33 @@ GRANT rol_reportes      TO u_reportes;
 GRANT rol_app           TO u_app;
 
 -- -----------------------------------------------------------------------------
--- 3. Administrador: todas las tablas
+-- 3. Privilegios de sistema
+--      Oracle                                PostgreSQL
+--      CREATE SESSION                        CONNECT sobre la base de datos
+--      CREATE TABLE / VIEW / PROCEDURE       CREATE sobre el esquema
+--      (no existe)                           USAGE sobre el esquema: ver sus objetos
+--    Todos los roles se conectan y usan el esquema; solo el administrador crea.
+-- -----------------------------------------------------------------------------
+REVOKE ALL ON SCHEMA public FROM PUBLIC;   -- excepción: PUBLIC, PostgreSQL le da el uso del esquema por defecto
+GRANT USAGE ON SCHEMA public               -- excepción: USAGE, sin él un rol no ve los objetos del esquema
+   TO rol_administrador, rol_institucion, rol_comercio, rol_guia, rol_visitante, rol_reportes, rol_app;
+GRANT CREATE ON SCHEMA public TO rol_administrador;
+
+DO $$
+BEGIN
+    EXECUTE format('REVOKE CONNECT ON DATABASE %I FROM PUBLIC', current_database());   -- excepción: SQL dinámico, el nombre de la base no es fijo
+    EXECUTE format('GRANT CONNECT ON DATABASE %I TO rol_administrador, rol_institucion, rol_comercio, rol_guia, rol_visitante, rol_reportes, rol_app', current_database());   -- excepción: SQL dinámico, el nombre de la base no es fijo
+END $$;
+
+-- PostgreSQL deja que cualquier cuenta ejecute las rutinas. Se le quita a PUBLIC,
+-- en las que ya existen y en las que se creen después, para que solo valgan los
+-- GRANT EXECUTE de este archivo. La segunda orden no lleva IN SCHEMA: con él no
+-- tiene efecto, porque el permiso por defecto es de toda la base.
+REVOKE EXECUTE ON ALL ROUTINES IN SCHEMA public FROM PUBLIC;             -- excepción: PUBLIC, EXECUTE abierto por defecto
+ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON ROUTINES FROM PUBLIC;         -- excepción: PUBLIC, EXECUTE abierto por defecto
+
+-- -----------------------------------------------------------------------------
+-- 4. Administrador: todas las tablas y rutinas
 -- -----------------------------------------------------------------------------
 GRANT SELECT, INSERT, UPDATE, DELETE
    ON estado, municipio, parroquia, categoria, hito, horario_visita, clasificado_en, evento, programa,
@@ -71,8 +116,12 @@ GRANT SELECT, INSERT, UPDATE, DELETE
       experiencia, incluye, integra, credencial, incidencia, evaluacion
    TO rol_administrador;
 
+-- Al escribir en las tablas, sus triggers llaman a las funciones de apoyo. Incluye
+-- sp_vencer_credenciales_expiradas, que solo ejecuta el administrador.
+GRANT EXECUTE ON ALL ROUTINES IN SCHEMA public TO rol_administrador;   -- excepción: ON ALL, para no enumerar todas las rutinas
+
 -- -----------------------------------------------------------------------------
--- 4. Lectura: vistas públicas para todos los actores y la aplicación
+-- 5. Lectura: vistas públicas para todos los actores y la aplicación
 -- -----------------------------------------------------------------------------
 GRANT SELECT
    ON va_territorio, va_categoria, va_modalidad, va_idioma, va_hito_evento, va_hito_parada, va_anclaje,
@@ -83,6 +132,10 @@ GRANT SELECT
       vc04_valoraciones_ruta, vc05_anclajes_cercanos, vc06_paradas_ruta, vc07_experiencias_vigentes
    TO rol_administrador, rol_institucion, rol_comercio, rol_guia, rol_visitante, rol_app;
 
+-- vc03, vc05 y va_hito_parada calculan distancias con esta función, y PostgreSQL
+-- la ejecuta con los permisos de quien consulta la vista.
+GRANT EXECUTE ON FUNCTION fn_distancia_km TO rol_institucion, rol_comercio, rol_guia, rol_visitante, rol_app;
+
 -- Reportes: la institución, el rol de reportes y la aplicación.
 GRANT SELECT
    ON vr01_afluencia, vr02_conservacion_hitos, vr03_demanda_servicios, vr04_incidencias,
@@ -91,6 +144,7 @@ GRANT SELECT
 
 -- Validación de credenciales: quienes las canjean y la aplicación.
 GRANT SELECT ON vc07_credencial TO rol_administrador, rol_comercio, rol_guia, rol_app;
+GRANT EXECUTE ON FUNCTION fn_validar_credencial TO rol_comercio, rol_guia, rol_app;
 
 -- Vistas con datos propios de cada cuenta: solo la aplicación, que las filtra
 -- con la sesión iniciada.
@@ -100,7 +154,7 @@ GRANT SELECT
    TO rol_app;
 
 -- -----------------------------------------------------------------------------
--- 5. Institución: administra el patrimonio y la red de movilidad
+-- 6. Institución: administra el patrimonio y la red de movilidad
 -- -----------------------------------------------------------------------------
 GRANT SELECT
    ON estado, municipio, parroquia, categoria, hito, horario_visita, clasificado_en, evento, programa,
@@ -125,7 +179,7 @@ GRANT EXECUTE ON PROCEDURE
    TO rol_institucion;
 
 -- -----------------------------------------------------------------------------
--- 6. Comercio: sus servicios, sus experiencias y el canje de credenciales
+-- 7. Comercio: sus servicios, sus experiencias y el canje de credenciales
 -- -----------------------------------------------------------------------------
 GRANT EXECUTE ON PROCEDURE
       sp_registrar_servicio, sp_modificar_servicio, sp_eliminar_servicio, sp_crear_experiencia,
@@ -134,7 +188,7 @@ GRANT EXECUTE ON PROCEDURE
    TO rol_comercio;
 
 -- -----------------------------------------------------------------------------
--- 7. Guía: sus experiencias, el canje de credenciales y los reportes de incidencias
+-- 8. Guía: sus experiencias, el canje de credenciales y los reportes de incidencias
 -- -----------------------------------------------------------------------------
 GRANT EXECUTE ON PROCEDURE
       sp_crear_experiencia, sp_agregar_hito_experiencia, sp_agregar_servicio_experiencia, sp_canjear_credencial,
@@ -143,7 +197,7 @@ GRANT EXECUTE ON PROCEDURE
    TO rol_guia;
 
 -- -----------------------------------------------------------------------------
--- 8. Visitante: sus rutas, historial, credenciales, evaluaciones e incidencias
+-- 9. Visitante: sus rutas, historial, credenciales, evaluaciones e incidencias
 -- -----------------------------------------------------------------------------
 GRANT EXECUTE ON PROCEDURE
       sp_crear_ruta_dinamica, sp_agregar_hito_ruta, sp_agregar_modalidad_ruta, sp_registrar_paso,
@@ -153,15 +207,17 @@ GRANT EXECUTE ON PROCEDURE
    TO rol_visitante;
 
 -- -----------------------------------------------------------------------------
--- 9. Aplicación web: ejecuta los procedimientos que usan sus pantallas
+-- 10. Aplicación web: ejecuta los procedimientos que usan sus pantallas
 -- -----------------------------------------------------------------------------
-GRANT EXECUTE ON FUNCTION fn_login, fn_validar_credencial TO rol_app;
+GRANT EXECUTE ON FUNCTION fn_login TO rol_app;
 
 GRANT EXECUTE ON PROCEDURE
       sp_registrar_estado, sp_registrar_municipio, sp_agregar_parroquia, sp_renombrar_territorio,
       sp_eliminar_territorio, sp_registrar_via, sp_modificar_via, sp_eliminar_via, sp_agregar_modalidad_via,
       sp_quitar_modalidad_via, sp_agregar_tridimensionalidad, sp_quitar_tridimensionalidad,
       sp_agregar_catalogo, sp_renombrar_catalogo, sp_eliminar_catalogo,
+      sp_registrar_hito, sp_registrar_evento, sp_registrar_parada, sp_agregar_via_parada,
+      sp_crear_ruta_fija, sp_agregar_parada_ruta,
       sp_crear_ruta_dinamica, sp_agregar_hito_ruta, sp_agregar_modalidad_ruta,
       sp_registrar_paso, sp_modificar_paso, sp_eliminar_paso,
       sp_registrar_recorrido, sp_modificar_recorrido, sp_eliminar_recorrido,
@@ -176,7 +232,7 @@ GRANT EXECUTE ON PROCEDURE
    TO rol_app;
 
 -- -----------------------------------------------------------------------------
--- 10. Revocación explícita: ningún rol distinto del administrador toca las
+-- 11. Revocación explícita: ningún rol distinto del administrador toca las
 --     tablas que guardan contraseñas.
 -- -----------------------------------------------------------------------------
 REVOKE ALL ON visitante, guia, comercio, institucion

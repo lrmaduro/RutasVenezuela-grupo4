@@ -364,7 +364,7 @@ SELECT rif, razon_social, categoria_comercial, latitud, longitud, hora_apertura,
 -- la cuenta de la sesión.
 -- Autor: Luis
 CREATE VIEW va_sesion AS
-SELECT 'guia' AS rol, num_registro_turistico AS identificador, num_registro_turistico AS clave1,
+SELECT 'guia' AS rol, num_registro_turistico || ' ' || codigo_licencia AS identificador, num_registro_turistico AS clave1,
        codigo_licencia AS clave2, num_registro_turistico AS etiqueta, codigo_licencia AS etiqueta2,
        id_generador, id_validador
   FROM guia
