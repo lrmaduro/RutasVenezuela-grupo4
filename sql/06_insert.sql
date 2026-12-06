@@ -1,15 +1,20 @@
 -- =============================================================================
---  RutasVenezuela · Carga unificada de datos de prueba (INSERT)
+--  RutasVenezuela · Sistemas de Bases de Datos (INFO-02012) · NRC 16375 · Grupo 4
+--  06_insert.sql · Datos de prueba.
 --  Orden de dependencias:
 --    1. Territorio (Mauricio)
---    2. Actores y Servicios (Luis)
---    3. Patrimonio y Realidad Aumentada (Mauricio)
---    4. Red de movilidad y Rutas (Carlota)
---    5. Oferta y Acceso (Luis)
---    6. Historial de recorridos (Carlota) y pasos/incidencias (Mauricio)
+--    2. Actores y servicios (Luis)
+--    3. Patrimonio y realidad aumentada (Mauricio)
+--    4. Red de movilidad y rutas (Carlota)
+--    5. Oferta y acceso (Luis)
+--    6. Historial de recorridos (Carlota), pasos e incidencias (Mauricio)
 --    7. Evaluaciones (Luis)
---  Cada bloque va en su transacción BEGIN ... COMMIT para validar los
---  constraint triggers diferidos al confirmar.
+--  Los identificadores de generador, validador e incidencia se escriben a mano
+--  fecha estimada de resolución en febrero de 2027.
+--  Contraseña de todas las cuentas de prueba: Prueba2026. Se guarda como
+--  'sha256$' seguido del SHA-256 en hexadecimal de esa contraseña.
+--  Los elementos de cada ruta (hitos y paradas) se insertan uno por uno en el
+--  orden del recorrido, porque el trigger de RR-21 exige orden = cantidad + 1.
 -- =============================================================================
 
 -- =============================================================================
@@ -137,24 +142,24 @@ INSERT INTO validador (id_validador) VALUES
 
 -- Autor: Luis · RR-28, RR-51 (contraseña guardada como hash)
 INSERT INTO visitante (tipo_documento, numero_documento, primer_nombre, segundo_nombre, primer_apellido, segundo_apellido, pais_origen, telefono_emergencia, grupo_sanguineo, contrasena, idioma_nativo, id_generador) VALUES
-    ('cédula de identidad', 'V-18234567', 'María', 'Gabriela', 'Rodríguez', 'Pérez', 'Venezuela', '+58 412 5550101', 'O+', 'sha256$3a4ef8e214ddf50d381496201a9df699086e4c4e5bfd0791e51a552134c219bf', 'español', 1),
-    ('cédula de identidad', 'V-20111222', 'José', 'Luis', 'Fernández', 'Díaz', 'Venezuela', '+58 414 5550102', 'A+', 'sha256$235b0cd8a76376323d51036790c7600219e66469687268b3802bdcbe9328b07d', 'español', 2),
-    ('cédula de identidad', 'V-25678901', 'Andrea', NULL, 'Salazar', 'Mora', 'Venezuela', '+58 424 5550103', 'B+', 'sha256$b1c9493b1670dc706bd4d00612781102fe57cb481b4321251fbccd03406dfc28', 'español', 3),
-    ('cédula de identidad', 'V-14789456', 'Carlos', 'Eduardo', 'Márquez', NULL, 'Venezuela', '+58 416 5550104', 'O-', 'sha256$b3a3285419bdb0f091c872dd3ad9334fe7978f4bbb43b7616cf0fa7a00e7b3df', 'español', 4),
-    ('cédula de identidad', 'V-27345123', 'Valentina', NULL, 'Ramírez', 'Silva', 'Venezuela', '+58 412 5550105', 'AB+', 'sha256$94edf7c73150a75732e600c0be78a450c9ecf732e23adbec14c11a3486a9f8cd', 'español', 5),
-    ('cédula de identidad', 'V-22456789', 'Luis', 'Alberto', 'Contreras', 'Ríos', 'Venezuela', '+58 414 5550106', 'A-', 'sha256$a6d354c23421967e2d172b5f543552750553f2ac842ed87857b738b77d459dfa', 'español', 6),
-    ('cédula de identidad', 'V-19876543', 'Daniela', 'Carolina', 'Mendoza', 'Lara', 'Venezuela', '+58 424 5550107', 'O+', 'sha256$3b6bc7e315c15c196a0c8af5162d93d841997052ea6cff18bcd090178800ddaa', 'español', 7),
-    ('cédula de identidad', 'V-24012345', 'Miguel', 'Ángel', 'Torres', 'Navas', 'Venezuela', '+58 416 5550108', 'B-', 'sha256$2f9b4420ac092efb9a410540d2cc8687e8d31a1deac14404c82f440472ce7835', 'español', 8),
-    ('cédula de identidad', 'V-26543210', 'Sofía', NULL, 'Hernández', 'Quintero', 'Venezuela', '+58 412 5550109', 'A+', 'sha256$74133b327f468094670e20ac7ec9bb265e8e9c17b00f52ce2e2361171f19c53b', 'español', 9),
-    ('cédula de identidad', 'V-17321098', 'Ricardo', NULL, 'Pinto', 'Bravo', 'Venezuela', '+58 414 5550110', 'O+', 'sha256$addc91990bc3fc51330c338f86db4b3da3877fa8ef0001e0f8b3471403308bb0', 'español', 10),
-    ('cédula de identidad', 'V-23890123', 'Gabriela', 'Alejandra', 'Villalobos', NULL, 'Venezuela', '+58 424 5550111', 'AB-', 'sha256$2108025ff0861799a5291698df3e91d8f0b83d0b62b6dc2c2d84006f1622710b', 'español', 11),
-    ('cédula de identidad', 'V-21654987', 'Jesús', 'David', 'Montilla', 'Rojas', 'Venezuela', '+58 416 5550112', 'O+', 'sha256$bc3b55a5674d8f54597983b8466785d6283a7a7116eaeb050efdabaa80443992', 'español', 12),
-    ('pasaporte', 'P-AR4567123', 'Lucas', NULL, 'Gómez', 'Ferrer', 'Argentina', '+54 11 55501113', 'A+', 'sha256$c6c4daef2d834b95e43a04a5e84b53ac473dcdde0fb5d9c2d961e75c2390dde6', 'español', 13),
-    ('pasaporte', 'P-BR8821345', 'Beatriz', NULL, 'Oliveira', 'Santos', 'Brasil', '+55 11 55501114', 'B+', 'sha256$a71714d0319cc01944c97fb0be575456e1bca5e4964cb4f3cb3d9a80aca19fd7', 'portugués', 14),
-    ('pasaporte', 'P-US5512398', 'Emily', 'Anne', 'Carter', NULL, 'Estados Unidos', '+1 305 5550115', 'O+', 'sha256$013aceeed8935be2e7f2b37a216278305e841804fea9452f35088df32d5188d6', 'inglés', 15),
-    ('pasaporte', 'P-FR2209876', 'Camille', NULL, 'Dubois', 'Laurent', 'Francia', '+33 1 55501116', 'A-', 'sha256$7afdd5e27edaa5fc2b93266d10524098cd955ed191a2adcd816aca81a0b024b5', 'francés', 16),
-    ('pasaporte', 'P-IT7743210', 'Giulia', NULL, 'Rossi', 'Bianchi', 'Italia', '+39 06 55501117', 'B+', 'sha256$91e7d0e947f0fa004e1e58d60618fa39bf92e250a9d7c442a40953c55939ead0', 'italiano', 17),
-    ('pasaporte', 'P-DE3390876', 'Jonas', NULL, 'Becker', 'Wagner', 'Alemania', '+49 30 55501118', 'O-', 'sha256$6a3c3e6006569a31656700839871a91dbd8dd04ddfdbcde32e6216ef7ee24d7f', 'alemán', 18);
+    ('cédula de identidad', 'V-18234567', 'María', 'Gabriela', 'Rodríguez', 'Pérez', 'Venezuela', '+58 412 5550101', 'O+', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 'español', 1),
+    ('cédula de identidad', 'V-20111222', 'José', 'Luis', 'Fernández', 'Díaz', 'Venezuela', '+58 414 5550102', 'A+', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 'español', 2),
+    ('cédula de identidad', 'V-25678901', 'Andrea', NULL, 'Salazar', 'Mora', 'Venezuela', '+58 424 5550103', 'B+', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 'español', 3),
+    ('cédula de identidad', 'V-14789456', 'Carlos', 'Eduardo', 'Márquez', NULL, 'Venezuela', '+58 416 5550104', 'O-', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 'español', 4),
+    ('cédula de identidad', 'V-27345123', 'Valentina', NULL, 'Ramírez', 'Silva', 'Venezuela', '+58 412 5550105', 'AB+', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 'español', 5),
+    ('cédula de identidad', 'V-22456789', 'Luis', 'Alberto', 'Contreras', 'Ríos', 'Venezuela', '+58 414 5550106', 'A-', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 'español', 6),
+    ('cédula de identidad', 'V-19876543', 'Daniela', 'Carolina', 'Mendoza', 'Lara', 'Venezuela', '+58 424 5550107', 'O+', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 'español', 7),
+    ('cédula de identidad', 'V-24012345', 'Miguel', 'Ángel', 'Torres', 'Navas', 'Venezuela', '+58 416 5550108', 'B-', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 'español', 8),
+    ('cédula de identidad', 'V-26543210', 'Sofía', NULL, 'Hernández', 'Quintero', 'Venezuela', '+58 412 5550109', 'A+', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 'español', 9),
+    ('cédula de identidad', 'V-17321098', 'Ricardo', NULL, 'Pinto', 'Bravo', 'Venezuela', '+58 414 5550110', 'O+', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 'español', 10),
+    ('cédula de identidad', 'V-23890123', 'Gabriela', 'Alejandra', 'Villalobos', NULL, 'Venezuela', '+58 424 5550111', 'AB-', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 'español', 11),
+    ('cédula de identidad', 'V-21654987', 'Jesús', 'David', 'Montilla', 'Rojas', 'Venezuela', '+58 416 5550112', 'O+', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 'español', 12),
+    ('pasaporte', 'P-AR4567123', 'Lucas', NULL, 'Gómez', 'Ferrer', 'Argentina', '+54 11 55501113', 'A+', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 'español', 13),
+    ('pasaporte', 'P-BR8821345', 'Beatriz', NULL, 'Oliveira', 'Santos', 'Brasil', '+55 11 55501114', 'B+', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 'portugués', 14),
+    ('pasaporte', 'P-US5512398', 'Emily', 'Anne', 'Carter', NULL, 'Estados Unidos', '+1 305 5550115', 'O+', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 'inglés', 15),
+    ('pasaporte', 'P-FR2209876', 'Camille', NULL, 'Dubois', 'Laurent', 'Francia', '+33 1 55501116', 'A-', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 'francés', 16),
+    ('pasaporte', 'P-IT7743210', 'Giulia', NULL, 'Rossi', 'Bianchi', 'Italia', '+39 06 55501117', 'B+', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 'italiano', 17),
+    ('pasaporte', 'P-DE3390876', 'Jonas', NULL, 'Becker', 'Wagner', 'Alemania', '+49 30 55501118', 'O-', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 'alemán', 18);
 
 -- Autor: Luis
 INSERT INTO visitante_accesibilidad (tipo_documento, numero_documento, accesibilidad) VALUES
@@ -164,14 +169,14 @@ INSERT INTO visitante_accesibilidad (tipo_documento, numero_documento, accesibil
 
 -- Autor: Luis · RR-28, RR-29
 INSERT INTO guia (num_registro_turistico, codigo_licencia, acreditacion, anios_trayectoria, tarifa_horaria, zona_asignada, contrasena, id_generador, id_validador) VALUES
-    ('RNT-2301', 'LG-9001', 'Guía de turismo patrimonial', 12, 750.0, 'Distrito Capital', 'sha256$96842cbba560d310ed83757864a2b1fb92723a9d6f597db930f7173c743cf412', 19, 1),
-    ('RNT-2302', 'LG-9002', 'Guía de turismo cultural', 8, 700.0, 'Distrito Capital', 'sha256$e50c6a83daf80bc9d8691b93912eeefa6a590d745da5d2e6663acce32df1ea16', 20, 2),
-    ('RNT-2410', 'LG-9010', 'Baquiano de montaña', 15, 900.0, 'Mérida', 'sha256$0a8aca58a4b9c6ff7fde31d4a186332d33e06afe8f28d4a3d98378dce7a5af5d', 21, 3),
-    ('RNT-2411', 'LG-9011', 'Baquiano de páramo', 10, 850.0, 'Mérida', 'sha256$a0474ca98dd5fcc67fd42e9cbe4f57f074e32c8e0f62f45f0ebdb7908f37d2e8', 22, 4),
-    ('RNT-2520', 'LG-9020', 'Guía de turismo patrimonial', 9, 650.0, 'Falcón', 'sha256$5a926481e17c528a0290a3bd12f2d84e2b6ac044209b9d619024d2e99be76cae', 23, 5),
-    ('RNT-2630', 'LG-9030', 'Guía de turismo histórico', 11, 700.0, 'Bolívar', 'sha256$bf044687bd92f71b9e1bab6379ae4601ca5c21a54f53f78eaf80341c5dc94988', 24, 6),
-    ('RNT-2740', 'LG-9040', 'Guía de turismo histórico', 7, 650.0, 'Sucre', 'sha256$669ad516ea30937e5524a329df3e198d7f085765fa8f77a2f47fe8b7152797f9', 25, 7),
-    ('RNT-2850', 'LG-9050', 'Guía de turismo urbano', 6, 600.0, 'Zulia', 'sha256$35dd2ef3d4fe1a67e77bb072a512d140ad83063a8e769229c70fb5a740204b7d', 26, 8);
+    ('RNT-2301', 'LG-9001', 'Guía de turismo patrimonial', 12, 750.0, 'Distrito Capital', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 19, 1),
+    ('RNT-2302', 'LG-9002', 'Guía de turismo cultural', 8, 700.0, 'Distrito Capital', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 20, 2),
+    ('RNT-2410', 'LG-9010', 'Baquiano de montaña', 15, 900.0, 'Mérida', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 21, 3),
+    ('RNT-2411', 'LG-9011', 'Baquiano de páramo', 10, 850.0, 'Mérida', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 22, 4),
+    ('RNT-2520', 'LG-9020', 'Guía de turismo patrimonial', 9, 650.0, 'Falcón', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 23, 5),
+    ('RNT-2630', 'LG-9030', 'Guía de turismo histórico', 11, 700.0, 'Bolívar', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 24, 6),
+    ('RNT-2740', 'LG-9040', 'Guía de turismo histórico', 7, 650.0, 'Sucre', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 25, 7),
+    ('RNT-2850', 'LG-9050', 'Guía de turismo urbano', 6, 600.0, 'Zulia', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 26, 8);
 
 -- Autor: Luis
 INSERT INTO guia_especialidad (guia_registro, guia_licencia, especialidad) VALUES
@@ -213,25 +218,25 @@ INSERT INTO domina (guia_registro, guia_licencia, nombre_idioma) VALUES
 
 -- Autor: Luis · RR-05, RR-25, RR-29, RR-37
 INSERT INTO comercio (rif, razon_social, categoria_comercial, aforo, permiso_sanitario, latitud, longitud, elevacion, hora_apertura, hora_cierre, cuenta_bancaria, contrasena, id_validador) VALUES
-    ('J-30456721-0', 'Posada Los Médanos de Coro, C.A.', 'alojamiento', 40, 'PS-FAL-0451', 11.4045, -69.672, 15, '00:00', '23:59', '01340123450012345678', 'sha256$84bd614048628856df4a5327ed023a587395320033fa1275672e99a179600265', 9),
-    ('J-30567832-1', 'Restaurante El Tizón Andino, C.A.', 'restaurante', 80, 'PS-MER-0782', 8.5911, -71.1558, 1630, '11:00', '22:00', '01340123450022345678', 'sha256$7a70ca9de9b1423f31e528be42e6fa55da990b4e9cdc2efa5257190ed888cc7d', 10),
-    ('J-30678943-2', 'Mukumbarí Aventura, C.A.', 'operador turístico', 120, 'PS-MER-0913', 8.5953, -71.1467, 1577, '07:00', '17:00', '01340123450032345678', 'sha256$e02838050bb9dccba3283ed39d99ce775c424f410765311dae3f2d7f5bf625fa', 11),
-    ('J-30789054-3', 'Chocolates de Río Caribe, C.A.', 'artesanía y gastronomía', 30, 'PS-SUC-1024', 10.7011, -63.1074, 15, '08:00', '18:00', '01340123450042345678', 'sha256$ae176355c28f1494389835b9c624b1845e3170a7118d410c0ed6248f2c4c73ee', 12),
-    ('J-30890165-4', 'Café Ávila Caracas, C.A.', 'cafetería', 50, 'PS-DC-1135', 10.5063, -66.9136, 915, '07:00', '20:00', '01340123450052345678', 'sha256$e0cfef5192c4569abde4ff775eb2d7f0196fc996c1dcd12866d57d1e45d50487', 13),
-    ('J-30901276-5', 'Cacao Paria Experiencias, C.A.', 'operador turístico', 25, 'PS-SUC-1246', 10.67, -63.24, 30, '08:00', '17:00', '01340123450062345678', 'sha256$cb43457d8ec35486b0336c57972c6ab6c348f9916d84bcd52e579e6f8aecff25', 14),
-    ('J-31012387-6', 'Lancha Taxi Morrocoy, C.A.', 'transporte acuático', 60, 'PS-FAL-1357', 10.793, -68.317, 1, '07:00', '17:00', '01340123450072345678', 'sha256$18bc3342a5d61e24fee72360d22f115d6f93939152e22ad20ada2c7e7ef4111d', 15),
-    ('J-31123498-7', 'Casa del Maracucho, C.A.', 'restaurante', 70, 'PS-ZUL-1468', 10.641, -71.6125, 6, '10:00', '22:00', '01340123450082345678', 'sha256$b5e5275b0e1e407a36150581a9e1bc71ac4969b8ba981441bac03a1853f92828', 16),
-    ('J-31234509-8', 'Margarita Patrimonio Tours, C.A.', 'operador turístico', 45, 'PS-NES-1579', 11.03, -63.862, 100, '08:00', '18:00', '01340123450092345678', 'sha256$36fef3d2e659cafaade47872e554a52e208293246f05609fdf8671c7e46e2c15', 17),
-    ('J-31345610-9', 'Gran Sabana Expediciones, C.A.', 'operador turístico', 35, 'PS-BOL-1680', 4.6, -61.11, 910, '06:00', '18:00', '01340123450102345678', 'sha256$9e1ff689aeecca30d6f49b65847a6792f28fe1b369a6e0495fb43f61457cbdaa', 18);
+    ('J-30456721-0', 'Posada Los Médanos de Coro, C.A.', 'alojamiento', 40, 'PS-FAL-0451', 11.4045, -69.672, 15, '00:00', '23:59', '01340123450012345678', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 9),
+    ('J-30567832-1', 'Restaurante El Tizón Andino, C.A.', 'restaurante', 80, 'PS-MER-0782', 8.5911, -71.1558, 1630, '11:00', '22:00', '01340123450022345678', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 10),
+    ('J-30678943-2', 'Mukumbarí Aventura, C.A.', 'operador turístico', 120, 'PS-MER-0913', 8.5953, -71.1467, 1577, '07:00', '17:00', '01340123450032345678', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 11),
+    ('J-30789054-3', 'Chocolates de Río Caribe, C.A.', 'artesanía y gastronomía', 30, 'PS-SUC-1024', 10.7011, -63.1074, 15, '08:00', '18:00', '01340123450042345678', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 12),
+    ('J-30890165-4', 'Café Ávila Caracas, C.A.', 'cafetería', 50, 'PS-DC-1135', 10.5063, -66.9136, 915, '07:00', '20:00', '01340123450052345678', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 13),
+    ('J-30901276-5', 'Cacao Paria Experiencias, C.A.', 'operador turístico', 25, 'PS-SUC-1246', 10.67, -63.24, 30, '08:00', '17:00', '01340123450062345678', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 14),
+    ('J-31012387-6', 'Lancha Taxi Morrocoy, C.A.', 'transporte acuático', 60, 'PS-FAL-1357', 10.793, -68.317, 1, '07:00', '17:00', '01340123450072345678', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 15),
+    ('J-31123498-7', 'Casa del Maracucho, C.A.', 'restaurante', 70, 'PS-ZUL-1468', 10.641, -71.6125, 6, '10:00', '22:00', '01340123450082345678', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 16),
+    ('J-31234509-8', 'Margarita Patrimonio Tours, C.A.', 'operador turístico', 45, 'PS-NES-1579', 11.03, -63.862, 100, '08:00', '18:00', '01340123450092345678', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 17),
+    ('J-31345610-9', 'Gran Sabana Expediciones, C.A.', 'operador turístico', 35, 'PS-BOL-1680', 4.6, -61.11, 910, '06:00', '18:00', '01340123450102345678', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 18);
 
 -- Autor: Luis · RR-26, RR-28
 INSERT INTO institucion (rif_institucional, denominacion_oficial, nivel_territorial, enlace_primer_nombre, enlace_segundo_nombre, enlace_primer_apellido, enlace_segundo_apellido, decreto_adscripcion, contrasena, id_generador) VALUES
-    ('G-20000101-0', 'Instituto del Patrimonio Cultural', 'nacional', 'Raquel', NULL, 'Domínguez', 'Peña', 'Decreto 1.234 G.O. 38.500', 'sha256$eef65ea2d106f07a0619d0c484a3af80f28b5014c73a63c300d9a1127f2ed6a9', 27),
-    ('G-20000202-1', 'Ministerio del Poder Popular para el Turismo', 'nacional', 'Héctor', 'Manuel', 'Linares', 'Soto', 'Decreto 2.345 G.O. 39.101', 'sha256$37a6234c8205d18de62893b56e2514fe009408324572e850f3dd93e588da4bb1', 28),
-    ('G-20000303-2', 'Instituto Nacional de Parques', 'nacional', 'Ana', 'Lucía', 'Barrios', NULL, 'Decreto 3.456 G.O. 36.292', 'sha256$796b49923900a5870aa9ed165a7e5494bab4109cd32e8cecbcc6d8891aeb30f5', 29),
-    ('G-20000404-3', 'Alcaldía del Municipio Libertador (Mérida)', 'municipal', 'Pedro', NULL, 'Ramos', 'Uzcátegui', 'Gaceta Municipal 2024-17', 'sha256$5d3c22d87854f9545b6bc32c2fd534a31259d5654e22843b0458a08a77591006', 30),
-    ('G-20000505-4', 'Gobernación del Estado Falcón', 'estadal', 'Marisol', NULL, 'Medina', 'Chirino', 'Gaceta del Estado 2025-03', 'sha256$4fb4c78c8a7b6f69dc788ffc6cec58788096fd8d531838c399a6210816456ea0', 31),
-    ('G-20000606-5', 'Instituto de Vialidad y Mantenimiento del Zulia', 'estadal', 'Oswaldo', 'José', 'Parra', 'Finol', 'Gaceta del Estado 2024-41', 'sha256$a38983650cc76f6598fa680dac36a3d9b6e795e69eeed118e32a245bd8301f5c', 32);
+    ('G-20000101-0', 'Instituto del Patrimonio Cultural', 'nacional', 'Raquel', NULL, 'Domínguez', 'Peña', 'Decreto 1.234 G.O. 38.500', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 27),
+    ('G-20000202-1', 'Ministerio del Poder Popular para el Turismo', 'nacional', 'Héctor', 'Manuel', 'Linares', 'Soto', 'Decreto 2.345 G.O. 39.101', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 28),
+    ('G-20000303-2', 'Instituto Nacional de Parques', 'nacional', 'Ana', 'Lucía', 'Barrios', NULL, 'Decreto 3.456 G.O. 36.292', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 29),
+    ('G-20000404-3', 'Alcaldía del Municipio Libertador (Mérida)', 'municipal', 'Pedro', NULL, 'Ramos', 'Uzcátegui', 'Gaceta Municipal 2024-17', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 30),
+    ('G-20000505-4', 'Gobernación del Estado Falcón', 'estadal', 'Marisol', NULL, 'Medina', 'Chirino', 'Gaceta del Estado 2025-03', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 31),
+    ('G-20000606-5', 'Instituto de Vialidad y Mantenimiento del Zulia', 'estadal', 'Oswaldo', 'José', 'Parra', 'Finol', 'Gaceta del Estado 2024-41', 'sha256$8f37836237d66daff7fdcab37a715c88f2050c271da675c8265f76c703a13b9d', 32);
 
 -- Autor: Luis
 INSERT INTO servicio (rif_comercio, nombre, tipologia) VALUES
@@ -252,9 +257,6 @@ INSERT INTO servicio (rif_comercio, nombre, tipologia) VALUES
     ('J-31234509-8', 'Entrada a recinto del Castillo', 'entrada a recinto pagado'),
     ('J-31345610-9', 'Expedición a Quebrada de Jaspe', 'actividad'),
     ('J-31345610-9', 'Traslado en 4x4', 'transporte especializado');
-
-SELECT setval(pg_get_serial_sequence('generador', 'id_generador'), (SELECT MAX(id_generador) FROM generador));
-SELECT setval(pg_get_serial_sequence('validador', 'id_validador'), (SELECT MAX(id_validador) FROM validador));
 
 COMMIT;
 
@@ -952,21 +954,21 @@ INSERT INTO cercana_a (codigo_terminal, hito_estado, hito_municipio, hito_parroq
 
 -- Autor: Carlota · RR-16, RR-17, RR-18, RR-19, RR-21, RR-22, RR-50
 INSERT INTO ruta (nombre_estado, nombre_municipio, nombre, duracion_estimada, mejor_horario_inicio, nivel_dificultad) VALUES
-    ('Distrito Capital', 'Libertador', 'Ruta del Casco Histórico de Caracas', '3 hours 0 minutes', '09:00', 'baja'),
-    ('Distrito Capital', 'Libertador', 'Caracas Cultural: Teresa Carreño y Quinta de Anauco', '4 hours 0 minutes', '10:00', 'baja'),
-    ('Mérida', 'Libertador', 'Mérida Colonial y Teleférico', '5 hours 0 minutes', '08:00', 'media'),
-    ('Mérida', 'Rangel', 'Ruta de los Páramos Merideños', '6 hours 30 minutes', '07:00', 'alta'),
-    ('Falcón', 'Miranda', 'Ruta Colonial de Coro', '4 hours 30 minutes', '08:00', 'baja'),
-    ('Bolívar', 'Heres', 'Ruta Histórica de Ciudad Bolívar', '3 hours 30 minutes', '08:00', 'baja'),
-    ('Sucre', 'Sucre', 'Ruta de los Castillos de Cumaná', '4 hours 0 minutes', '08:00', 'media'),
-    ('Zulia', 'Maracaibo', 'Ruta Maracucha Histórica', '4 hours 0 minutes', '09:00', 'baja'),
-    ('Distrito Capital', 'Libertador', 'Mi día en Caracas colonial', '2 hours 0 minutes', '09:00', 'baja'),
-    ('Distrito Capital', 'Libertador', 'Caracas cultural en metro', '3 hours 0 minutes', '10:00', 'baja'),
-    ('Mérida', 'Libertador', 'Fin de semana en Mérida', '6 hours 0 minutes', '08:00', 'media'),
-    ('Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial', '5 hours 0 minutes', '09:00', 'baja'),
-    ('Bolívar', 'Gran Sabana', 'Aventura en la Gran Sabana', '8 hours 0 minutes', '06:00', 'alta'),
-    ('Sucre', 'Bermúdez', 'Ruta del Cacao', '4 hours 0 minutes', '09:00', 'media'),
-    ('Miranda', 'El Hatillo', 'Ruta del Cacao', '2 hours 30 minutes', '10:00', 'baja');
+    ('Distrito Capital', 'Libertador', 'Ruta del Casco Histórico de Caracas', 180, '09:00', 'baja'),
+    ('Distrito Capital', 'Libertador', 'Caracas Cultural: Teresa Carreño y Quinta de Anauco', 240, '10:00', 'baja'),
+    ('Mérida', 'Libertador', 'Mérida Colonial y Teleférico', 300, '08:00', 'media'),
+    ('Mérida', 'Rangel', 'Ruta de los Páramos Merideños', 390, '07:00', 'alta'),
+    ('Falcón', 'Miranda', 'Ruta Colonial de Coro', 270, '08:00', 'baja'),
+    ('Bolívar', 'Heres', 'Ruta Histórica de Ciudad Bolívar', 210, '08:00', 'baja'),
+    ('Sucre', 'Sucre', 'Ruta de los Castillos de Cumaná', 240, '08:00', 'media'),
+    ('Zulia', 'Maracaibo', 'Ruta Maracucha Histórica', 240, '09:00', 'baja'),
+    ('Distrito Capital', 'Libertador', 'Mi día en Caracas colonial', 120, '09:00', 'baja'),
+    ('Distrito Capital', 'Libertador', 'Caracas cultural en metro', 180, '10:00', 'baja'),
+    ('Mérida', 'Libertador', 'Fin de semana en Mérida', 360, '08:00', 'media'),
+    ('Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial', 300, '09:00', 'baja'),
+    ('Bolívar', 'Gran Sabana', 'Aventura en la Gran Sabana', 480, '06:00', 'alta'),
+    ('Sucre', 'Bermúdez', 'Ruta del Cacao', 240, '09:00', 'media'),
+    ('Miranda', 'El Hatillo', 'Ruta del Cacao', 150, '10:00', 'baja');
 
 -- Autor: Carlota · RR-17
 INSERT INTO fija (ruta_estado, ruta_municipio, ruta_nombre) VALUES
@@ -1041,71 +1043,82 @@ INSERT INTO categoriza (ruta_estado, ruta_municipio, ruta_nombre, nombre_categor
     ('Miranda', 'El Hatillo', 'Ruta del Cacao', 'gastronómico'),
     ('Miranda', 'El Hatillo', 'Ruta del Cacao', 'cultural');
 
--- Autor: Carlota · RR-18, RR-21, RR-22, RR-23
-INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES
-    ('Distrito Capital', 'Libertador', 'Ruta del Casco Histórico de Caracas', 'Distrito Capital', 'Libertador', 'Catedral', 'Plaza Bolívar de Caracas', 1),
-    ('Distrito Capital', 'Libertador', 'Ruta del Casco Histórico de Caracas', 'Distrito Capital', 'Libertador', 'Catedral', 'Catedral de Caracas', 2),
-    ('Distrito Capital', 'Libertador', 'Ruta del Casco Histórico de Caracas', 'Distrito Capital', 'Libertador', 'Catedral', 'Casa Natal del Libertador', 3),
-    ('Distrito Capital', 'Libertador', 'Ruta del Casco Histórico de Caracas', 'Distrito Capital', 'Libertador', 'Catedral', 'Capitolio Nacional', 4),
-    ('Distrito Capital', 'Libertador', 'Ruta del Casco Histórico de Caracas', 'Distrito Capital', 'Libertador', 'Altagracia', 'Panteón Nacional', 6),
-    ('Distrito Capital', 'Libertador', 'Caracas Cultural: Teresa Carreño y Quinta de Anauco', 'Distrito Capital', 'Libertador', 'Santa Teresa', 'Teatro Teresa Carreño', 1),
-    ('Distrito Capital', 'Libertador', 'Caracas Cultural: Teresa Carreño y Quinta de Anauco', 'Distrito Capital', 'Libertador', 'San Bernardino', 'Quinta de Anauco', 3),
-    ('Mérida', 'Libertador', 'Mérida Colonial y Teleférico', 'Mérida', 'Libertador', 'Sagrario', 'Plaza Bolívar de Mérida', 1),
-    ('Mérida', 'Libertador', 'Mérida Colonial y Teleférico', 'Mérida', 'Libertador', 'Sagrario', 'Catedral de Mérida', 2),
-    ('Mérida', 'Libertador', 'Mérida Colonial y Teleférico', 'Mérida', 'Libertador', 'Milla', 'Teleférico de Mérida (Estación Barinitas)', 5),
-    ('Mérida', 'Libertador', 'Mérida Colonial y Teleférico', 'Mérida', 'Libertador', 'Milla', 'Parque Los Chorros de Milla', 6),
-    ('Mérida', 'Rangel', 'Ruta de los Páramos Merideños', 'Mérida', 'Rangel', 'Apartaderos', 'Laguna de Mucubají', 1),
-    ('Mérida', 'Rangel', 'Ruta de los Páramos Merideños', 'Mérida', 'Rangel', 'San Rafael', 'Capilla de Piedra de San Rafael de Mucuchíes', 2),
-    ('Falcón', 'Miranda', 'Ruta Colonial de Coro', 'Falcón', 'Miranda', 'Santa Ana', 'Catedral de Coro', 1),
-    ('Falcón', 'Miranda', 'Ruta Colonial de Coro', 'Falcón', 'Miranda', 'Santa Ana', 'Casa de las Ventanas de Hierro', 2),
-    ('Falcón', 'Miranda', 'Ruta Colonial de Coro', 'Falcón', 'Miranda', 'Santa Ana', 'Museo de Arte de Coro', 3),
-    ('Falcón', 'Miranda', 'Ruta Colonial de Coro', 'Falcón', 'Miranda', 'San Antonio', 'Parque Nacional Los Médanos de Coro', 4),
-    ('Bolívar', 'Heres', 'Ruta Histórica de Ciudad Bolívar', 'Bolívar', 'Heres', 'Catedral', 'Casa del Congreso de Angostura', 1),
-    ('Bolívar', 'Heres', 'Ruta Histórica de Ciudad Bolívar', 'Bolívar', 'Heres', 'Catedral', 'Catedral de Ciudad Bolívar', 2),
-    ('Bolívar', 'Heres', 'Ruta Histórica de Ciudad Bolívar', 'Bolívar', 'Heres', 'Catedral', 'Paseo Orinoco', 3),
-    ('Bolívar', 'Heres', 'Ruta Histórica de Ciudad Bolívar', 'Bolívar', 'Heres', 'Vista Hermosa', 'Museo de Arte Moderno Jesús Soto', 4),
-    ('Sucre', 'Sucre', 'Ruta de los Castillos de Cumaná', 'Sucre', 'Sucre', 'Altagracia', 'Plaza Bolívar de Cumaná', 1),
-    ('Sucre', 'Sucre', 'Ruta de los Castillos de Cumaná', 'Sucre', 'Sucre', 'Altagracia', 'Casa Natal del Mariscal Sucre', 2),
-    ('Sucre', 'Sucre', 'Ruta de los Castillos de Cumaná', 'Sucre', 'Sucre', 'Altagracia', 'Castillo de San Antonio de la Eminencia', 3),
-    ('Sucre', 'Sucre', 'Ruta de los Castillos de Cumaná', 'Sucre', 'Sucre', 'Santa Inés', 'Castillo de Santa María de la Cabeza', 4),
-    ('Zulia', 'Maracaibo', 'Ruta Maracucha Histórica', 'Zulia', 'Maracaibo', 'Bolívar', 'Plaza Bolívar de Maracaibo', 1),
-    ('Zulia', 'Maracaibo', 'Ruta Maracucha Histórica', 'Zulia', 'Maracaibo', 'Bolívar', 'Catedral de Maracaibo', 2),
-    ('Zulia', 'Maracaibo', 'Ruta Maracucha Histórica', 'Zulia', 'Maracaibo', 'Bolívar', 'Teatro Baralt', 3),
-    ('Zulia', 'Maracaibo', 'Ruta Maracucha Histórica', 'Zulia', 'Maracaibo', 'Santa Lucía', 'Barrio Santa Lucía', 4),
-    ('Zulia', 'Maracaibo', 'Ruta Maracucha Histórica', 'Zulia', 'Maracaibo', 'Chiquinquirá', 'Basílica de Nuestra Señora de Chiquinquirá', 6),
-    ('Distrito Capital', 'Libertador', 'Mi día en Caracas colonial', 'Distrito Capital', 'Libertador', 'Catedral', 'Casa Natal del Libertador', 1),
-    ('Distrito Capital', 'Libertador', 'Mi día en Caracas colonial', 'Distrito Capital', 'Libertador', 'Catedral', 'Catedral de Caracas', 2),
-    ('Distrito Capital', 'Libertador', 'Mi día en Caracas colonial', 'Distrito Capital', 'Libertador', 'Catedral', 'Plaza Bolívar de Caracas', 3),
-    ('Distrito Capital', 'Libertador', 'Caracas cultural en metro', 'Distrito Capital', 'Libertador', 'Santa Teresa', 'Teatro Teresa Carreño', 1),
-    ('Distrito Capital', 'Libertador', 'Caracas cultural en metro', 'Distrito Capital', 'Libertador', 'Catedral', 'Capitolio Nacional', 4),
-    ('Mérida', 'Libertador', 'Fin de semana en Mérida', 'Mérida', 'Libertador', 'Sagrario', 'Catedral de Mérida', 1),
-    ('Mérida', 'Libertador', 'Fin de semana en Mérida', 'Mérida', 'Libertador', 'Milla', 'Teleférico de Mérida (Estación Barinitas)', 2),
-    ('Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial', 'Nueva Esparta', 'Arismendi', 'La Asunción', 'Castillo de Santa Rosa de la Eminencia', 1),
-    ('Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial', 'Nueva Esparta', 'Arismendi', 'La Asunción', 'Catedral de La Asunción', 2),
-    ('Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial', 'Nueva Esparta', 'García', 'El Valle del Espíritu Santo', 'Basílica Menor Nuestra Señora del Valle', 4),
-    ('Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial', 'Nueva Esparta', 'Maneiro', 'Pampatar', 'Castillo San Carlos de Borromeo', 5),
-    ('Bolívar', 'Gran Sabana', 'Aventura en la Gran Sabana', 'Bolívar', 'Gran Sabana', 'Santa Elena de Uairén', 'Quebrada de Jaspe', 1),
-    ('Bolívar', 'Gran Sabana', 'Aventura en la Gran Sabana', 'Bolívar', 'Gran Sabana', 'Santa Elena de Uairén', 'Salto Ángel', 2),
-    ('Sucre', 'Bermúdez', 'Ruta del Cacao', 'Sucre', 'Bermúdez', 'Santa Rosa', 'Catedral de Santa Rosa de Lima de Carúpano', 1),
-    ('Sucre', 'Bermúdez', 'Ruta del Cacao', 'Sucre', 'Arismendi', 'Río Caribe', 'Hacienda Bukare', 2),
-    ('Miranda', 'El Hatillo', 'Ruta del Cacao', 'Miranda', 'El Hatillo', 'El Hatillo', 'Casco Histórico de El Hatillo', 1),
-    ('Miranda', 'El Hatillo', 'Ruta del Cacao', 'Miranda', 'El Hatillo', 'El Hatillo', 'Iglesia Santa Rosa de Lima de El Hatillo', 2);
+-- Autor: Carlota · RR-15, RR-18, RR-21, RR-22, RR-23
+-- Hitos y paradas de cada ruta, en el orden del recorrido.
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Distrito Capital', 'Libertador', 'Ruta del Casco Histórico de Caracas', 'Distrito Capital', 'Libertador', 'Catedral', 'Plaza Bolívar de Caracas', 1);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Distrito Capital', 'Libertador', 'Ruta del Casco Histórico de Caracas', 'Distrito Capital', 'Libertador', 'Catedral', 'Catedral de Caracas', 2);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Distrito Capital', 'Libertador', 'Ruta del Casco Histórico de Caracas', 'Distrito Capital', 'Libertador', 'Catedral', 'Casa Natal del Libertador', 3);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Distrito Capital', 'Libertador', 'Ruta del Casco Histórico de Caracas', 'Distrito Capital', 'Libertador', 'Catedral', 'Capitolio Nacional', 4);
+INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden) VALUES ('Distrito Capital', 'Libertador', 'Ruta del Casco Histórico de Caracas', 'MTR-CCS-01', 5);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Distrito Capital', 'Libertador', 'Ruta del Casco Histórico de Caracas', 'Distrito Capital', 'Libertador', 'Altagracia', 'Panteón Nacional', 6);
 
--- Autor: Carlota · RR-15, RR-21
-INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden) VALUES
-    ('Distrito Capital', 'Libertador', 'Ruta del Casco Histórico de Caracas', 'MTR-CCS-01', 5),
-    ('Distrito Capital', 'Libertador', 'Caracas Cultural: Teresa Carreño y Quinta de Anauco', 'MTR-CCS-02', 2),
-    ('Mérida', 'Libertador', 'Mérida Colonial y Teleférico', 'BUS-MER-03', 3),
-    ('Mérida', 'Libertador', 'Mérida Colonial y Teleférico', 'TLF-MER-01', 4),
-    ('Falcón', 'Miranda', 'Ruta Colonial de Coro', 'BUS-COR-01', 5),
-    ('Bolívar', 'Heres', 'Ruta Histórica de Ciudad Bolívar', 'BUS-CBO-01', 5),
-    ('Sucre', 'Sucre', 'Ruta de los Castillos de Cumaná', 'BUS-CUM-01', 5),
-    ('Zulia', 'Maracaibo', 'Ruta Maracucha Histórica', 'BUS-MCB-02', 5),
-    ('Distrito Capital', 'Libertador', 'Caracas cultural en metro', 'MTR-CCS-02', 2),
-    ('Distrito Capital', 'Libertador', 'Caracas cultural en metro', 'MTR-CCS-01', 3),
-    ('Mérida', 'Libertador', 'Fin de semana en Mérida', 'TLF-MER-02', 3),
-    ('Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial', 'BUS-LAS-01', 3),
-    ('Miranda', 'El Hatillo', 'Ruta del Cacao', 'BUS-HAT-01', 3);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Distrito Capital', 'Libertador', 'Caracas Cultural: Teresa Carreño y Quinta de Anauco', 'Distrito Capital', 'Libertador', 'Santa Teresa', 'Teatro Teresa Carreño', 1);
+INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden) VALUES ('Distrito Capital', 'Libertador', 'Caracas Cultural: Teresa Carreño y Quinta de Anauco', 'MTR-CCS-02', 2);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Distrito Capital', 'Libertador', 'Caracas Cultural: Teresa Carreño y Quinta de Anauco', 'Distrito Capital', 'Libertador', 'San Bernardino', 'Quinta de Anauco', 3);
+
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Mérida', 'Libertador', 'Mérida Colonial y Teleférico', 'Mérida', 'Libertador', 'Sagrario', 'Plaza Bolívar de Mérida', 1);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Mérida', 'Libertador', 'Mérida Colonial y Teleférico', 'Mérida', 'Libertador', 'Sagrario', 'Catedral de Mérida', 2);
+INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden) VALUES ('Mérida', 'Libertador', 'Mérida Colonial y Teleférico', 'BUS-MER-03', 3);
+INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden) VALUES ('Mérida', 'Libertador', 'Mérida Colonial y Teleférico', 'TLF-MER-01', 4);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Mérida', 'Libertador', 'Mérida Colonial y Teleférico', 'Mérida', 'Libertador', 'Milla', 'Teleférico de Mérida (Estación Barinitas)', 5);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Mérida', 'Libertador', 'Mérida Colonial y Teleférico', 'Mérida', 'Libertador', 'Milla', 'Parque Los Chorros de Milla', 6);
+
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Mérida', 'Rangel', 'Ruta de los Páramos Merideños', 'Mérida', 'Rangel', 'Apartaderos', 'Laguna de Mucubají', 1);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Mérida', 'Rangel', 'Ruta de los Páramos Merideños', 'Mérida', 'Rangel', 'San Rafael', 'Capilla de Piedra de San Rafael de Mucuchíes', 2);
+
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Falcón', 'Miranda', 'Ruta Colonial de Coro', 'Falcón', 'Miranda', 'Santa Ana', 'Catedral de Coro', 1);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Falcón', 'Miranda', 'Ruta Colonial de Coro', 'Falcón', 'Miranda', 'Santa Ana', 'Casa de las Ventanas de Hierro', 2);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Falcón', 'Miranda', 'Ruta Colonial de Coro', 'Falcón', 'Miranda', 'Santa Ana', 'Museo de Arte de Coro', 3);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Falcón', 'Miranda', 'Ruta Colonial de Coro', 'Falcón', 'Miranda', 'San Antonio', 'Parque Nacional Los Médanos de Coro', 4);
+INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden) VALUES ('Falcón', 'Miranda', 'Ruta Colonial de Coro', 'BUS-COR-01', 5);
+
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Bolívar', 'Heres', 'Ruta Histórica de Ciudad Bolívar', 'Bolívar', 'Heres', 'Catedral', 'Casa del Congreso de Angostura', 1);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Bolívar', 'Heres', 'Ruta Histórica de Ciudad Bolívar', 'Bolívar', 'Heres', 'Catedral', 'Catedral de Ciudad Bolívar', 2);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Bolívar', 'Heres', 'Ruta Histórica de Ciudad Bolívar', 'Bolívar', 'Heres', 'Catedral', 'Paseo Orinoco', 3);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Bolívar', 'Heres', 'Ruta Histórica de Ciudad Bolívar', 'Bolívar', 'Heres', 'Vista Hermosa', 'Museo de Arte Moderno Jesús Soto', 4);
+INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden) VALUES ('Bolívar', 'Heres', 'Ruta Histórica de Ciudad Bolívar', 'BUS-CBO-01', 5);
+
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Sucre', 'Sucre', 'Ruta de los Castillos de Cumaná', 'Sucre', 'Sucre', 'Altagracia', 'Plaza Bolívar de Cumaná', 1);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Sucre', 'Sucre', 'Ruta de los Castillos de Cumaná', 'Sucre', 'Sucre', 'Altagracia', 'Casa Natal del Mariscal Sucre', 2);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Sucre', 'Sucre', 'Ruta de los Castillos de Cumaná', 'Sucre', 'Sucre', 'Altagracia', 'Castillo de San Antonio de la Eminencia', 3);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Sucre', 'Sucre', 'Ruta de los Castillos de Cumaná', 'Sucre', 'Sucre', 'Santa Inés', 'Castillo de Santa María de la Cabeza', 4);
+INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden) VALUES ('Sucre', 'Sucre', 'Ruta de los Castillos de Cumaná', 'BUS-CUM-01', 5);
+
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Zulia', 'Maracaibo', 'Ruta Maracucha Histórica', 'Zulia', 'Maracaibo', 'Bolívar', 'Plaza Bolívar de Maracaibo', 1);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Zulia', 'Maracaibo', 'Ruta Maracucha Histórica', 'Zulia', 'Maracaibo', 'Bolívar', 'Catedral de Maracaibo', 2);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Zulia', 'Maracaibo', 'Ruta Maracucha Histórica', 'Zulia', 'Maracaibo', 'Bolívar', 'Teatro Baralt', 3);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Zulia', 'Maracaibo', 'Ruta Maracucha Histórica', 'Zulia', 'Maracaibo', 'Santa Lucía', 'Barrio Santa Lucía', 4);
+INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden) VALUES ('Zulia', 'Maracaibo', 'Ruta Maracucha Histórica', 'BUS-MCB-02', 5);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Zulia', 'Maracaibo', 'Ruta Maracucha Histórica', 'Zulia', 'Maracaibo', 'Chiquinquirá', 'Basílica de Nuestra Señora de Chiquinquirá', 6);
+
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Distrito Capital', 'Libertador', 'Mi día en Caracas colonial', 'Distrito Capital', 'Libertador', 'Catedral', 'Casa Natal del Libertador', 1);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Distrito Capital', 'Libertador', 'Mi día en Caracas colonial', 'Distrito Capital', 'Libertador', 'Catedral', 'Catedral de Caracas', 2);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Distrito Capital', 'Libertador', 'Mi día en Caracas colonial', 'Distrito Capital', 'Libertador', 'Catedral', 'Plaza Bolívar de Caracas', 3);
+
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Distrito Capital', 'Libertador', 'Caracas cultural en metro', 'Distrito Capital', 'Libertador', 'Santa Teresa', 'Teatro Teresa Carreño', 1);
+INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden) VALUES ('Distrito Capital', 'Libertador', 'Caracas cultural en metro', 'MTR-CCS-02', 2);
+INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden) VALUES ('Distrito Capital', 'Libertador', 'Caracas cultural en metro', 'MTR-CCS-01', 3);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Distrito Capital', 'Libertador', 'Caracas cultural en metro', 'Distrito Capital', 'Libertador', 'Catedral', 'Capitolio Nacional', 4);
+
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Mérida', 'Libertador', 'Fin de semana en Mérida', 'Mérida', 'Libertador', 'Sagrario', 'Catedral de Mérida', 1);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Mérida', 'Libertador', 'Fin de semana en Mérida', 'Mérida', 'Libertador', 'Milla', 'Teleférico de Mérida (Estación Barinitas)', 2);
+INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden) VALUES ('Mérida', 'Libertador', 'Fin de semana en Mérida', 'TLF-MER-02', 3);
+
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial', 'Nueva Esparta', 'Arismendi', 'La Asunción', 'Castillo de Santa Rosa de la Eminencia', 1);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial', 'Nueva Esparta', 'Arismendi', 'La Asunción', 'Catedral de La Asunción', 2);
+INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden) VALUES ('Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial', 'BUS-LAS-01', 3);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial', 'Nueva Esparta', 'García', 'El Valle del Espíritu Santo', 'Basílica Menor Nuestra Señora del Valle', 4);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Nueva Esparta', 'Arismendi', 'Isla de Margarita patrimonial', 'Nueva Esparta', 'Maneiro', 'Pampatar', 'Castillo San Carlos de Borromeo', 5);
+
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Bolívar', 'Gran Sabana', 'Aventura en la Gran Sabana', 'Bolívar', 'Gran Sabana', 'Santa Elena de Uairén', 'Quebrada de Jaspe', 1);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Bolívar', 'Gran Sabana', 'Aventura en la Gran Sabana', 'Bolívar', 'Gran Sabana', 'Santa Elena de Uairén', 'Salto Ángel', 2);
+
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Sucre', 'Bermúdez', 'Ruta del Cacao', 'Sucre', 'Bermúdez', 'Santa Rosa', 'Catedral de Santa Rosa de Lima de Carúpano', 1);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Sucre', 'Bermúdez', 'Ruta del Cacao', 'Sucre', 'Arismendi', 'Río Caribe', 'Hacienda Bukare', 2);
+
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Miranda', 'El Hatillo', 'Ruta del Cacao', 'Miranda', 'El Hatillo', 'El Hatillo', 'Casco Histórico de El Hatillo', 1);
+INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden) VALUES ('Miranda', 'El Hatillo', 'Ruta del Cacao', 'Miranda', 'El Hatillo', 'El Hatillo', 'Iglesia Santa Rosa de Lima de El Hatillo', 2);
+INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden) VALUES ('Miranda', 'El Hatillo', 'Ruta del Cacao', 'BUS-HAT-01', 3);
 
 -- Autor: Carlota · RR-19
 INSERT INTO transcurrido (ruta_estado, ruta_municipio, ruta_nombre, via_estado, via_municipio, via_nombre) VALUES
@@ -1298,15 +1311,15 @@ INSERT INTO registra_fecha_hora (tipo_doc_visitante, num_doc_visitante, hito_est
     ('cédula de identidad', 'V-21654987', 'Falcón', 'Miranda', 'Santa Ana', 'Catedral de Coro', '2026-11-16 09:00:00');
 
 -- Autor: Mauricio · RR-39, RR-40, RR-41, RR-42, RR-43, RR-44, RR-52
-INSERT INTO incidencia (fecha_hora_deteccion, fecha_estimada_resolucion, narrativa, estado, severidad, fecha_prorroga, justificacion, id_generador, hito_estado, hito_municipio, hito_parroquia, hito_nombre, via_estado, via_municipio, via_nombre, tramo_inicio_latitud, tramo_inicio_longitud, tramo_fin_latitud, tramo_fin_longitud, rif_verifica, rif_cierra) VALUES
-    ((CURRENT_DATE - 13) + TIME '09:15', CURRENT_DATE + 17, 'Cierre de la calle Vargas por trabajos de repavimentación.', 'activo', 'medio', NULL, NULL, 30, NULL, NULL, NULL, NULL, 'Mérida', 'Libertador', 'Calle 23 Vargas', 8.5902, -71.157, 8.5896, -71.155, 'G-20000404-3', NULL),
-    ((CURRENT_DATE - 8) + TIME '15:40', CURRENT_DATE - 2, 'Derrumbe parcial de un muro en el paseo de acceso al castillo.', 'activo', 'crítico', CURRENT_DATE + 15, 'La cuadrilla requiere materiales adicionales.', 27, 'Sucre', 'Sucre', 'Santa Inés', 'Castillo de Santa María de la Cabeza', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'G-20000101-0', NULL),
-    ((CURRENT_DATE - 5) + TIME '11:00', CURRENT_DATE + 7, 'Luminarias dañadas en el ingreso al teatro.', 'activo', 'bajo', NULL, NULL, 27, 'Zulia', 'Maracaibo', 'Bolívar', 'Teatro Baralt', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'G-20000101-0', NULL),
-    ((CURRENT_DATE - 2) + TIME '08:30', CURRENT_DATE + 12, 'Socavón en la avenida Perimetral que dificulta el paso de autobuses.', 'preliminar', 'medio', NULL, NULL, 7, NULL, NULL, NULL, NULL, 'Sucre', 'Sucre', 'Av. Perimetral', 10.469, -64.181, 10.471, -64.174, NULL, NULL),
-    ((CURRENT_DATE - 1) + TIME '07:45', CURRENT_DATE + 9, 'Sendero resbaladizo por lluvias, riesgo de caída en el tramo de escalinatas.', 'preliminar', 'medio', NULL, NULL, 21, NULL, NULL, NULL, NULL, 'Mérida', 'Libertador', 'Sendero Sierra Nevada', 8.557, -71.088, 8.5545, -71.07, NULL, NULL),
-    ((CURRENT_DATE - 30) + TIME '10:00', CURRENT_DATE - 23, 'Rotura de tubería que inundó el área de acceso a la capilla.', 'resuelto', 'medio', NULL, NULL, 11, 'Mérida', 'Rangel', 'San Rafael', 'Capilla de Piedra de San Rafael de Mucuchíes', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'G-20000404-3', 'G-20000404-3'),
-    ((CURRENT_DATE - 49) + TIME '14:00', CURRENT_DATE - 34, 'Árbol caído sobre la vía hacia Los Médanos.', 'resuelto', 'bajo', NULL, NULL, 23, NULL, NULL, NULL, NULL, 'Falcón', 'Miranda', 'Av. Los Médanos', 11.415, -69.68, 11.418, -69.676, 'G-20000505-4', 'G-20000505-4'),
-    ((CURRENT_DATE - 4) + TIME '13:20', CURRENT_DATE + 2, 'Pintura vandálica en la fachada.', 'activo', 'bajo', CURRENT_DATE + 19, 'Se espera la autorización para la restauración.', 28, 'Zulia', 'Maracaibo', 'Bolívar', 'Catedral de Maracaibo', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'G-20000202-1', NULL);
+INSERT INTO incidencia (numero_reporte, fecha_hora_deteccion, fecha_estimada_resolucion, narrativa, estado, severidad, fecha_prorroga, justificacion, id_generador, hito_estado, hito_municipio, hito_parroquia, hito_nombre, via_estado, via_municipio, via_nombre, tramo_inicio_latitud, tramo_inicio_longitud, tramo_fin_latitud, tramo_fin_longitud, rif_verifica, rif_cierra) VALUES
+    (1, '2026-11-23 09:15', '2027-02-10', 'Cierre de la calle Vargas por trabajos de repavimentación.', 'activo', 'medio', NULL, NULL, 30, NULL, NULL, NULL, NULL, 'Mérida', 'Libertador', 'Calle 23 Vargas', 8.5902, -71.157, 8.5896, -71.155, 'G-20000404-3', NULL),
+    (2, '2026-11-28 15:40', '2027-02-05', 'Derrumbe parcial de un muro en el paseo de acceso al castillo.', 'activo', 'crítico', '2027-02-20', 'La cuadrilla requiere materiales adicionales.', 27, 'Sucre', 'Sucre', 'Santa Inés', 'Castillo de Santa María de la Cabeza', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'G-20000101-0', NULL),
+    (3, '2026-12-01 11:00', '2027-02-15', 'Luminarias dañadas en el ingreso al teatro.', 'activo', 'bajo', NULL, NULL, 27, 'Zulia', 'Maracaibo', 'Bolívar', 'Teatro Baralt', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'G-20000101-0', NULL),
+    (4, '2026-12-04 08:30', '2027-02-12', 'Socavón en la avenida Perimetral que dificulta el paso de autobuses.', 'preliminar', 'medio', NULL, NULL, 7, NULL, NULL, NULL, NULL, 'Sucre', 'Sucre', 'Av. Perimetral', 10.469, -64.181, 10.471, -64.174, NULL, NULL),
+    (5, '2026-12-05 07:45', '2027-02-08', 'Sendero resbaladizo por lluvias, riesgo de caída en el tramo de escalinatas.', 'preliminar', 'medio', NULL, NULL, 21, NULL, NULL, NULL, NULL, 'Mérida', 'Libertador', 'Sendero Sierra Nevada', 8.557, -71.088, 8.5545, -71.07, NULL, NULL),
+    (6, '2026-11-06 10:00', '2026-11-13', 'Rotura de tubería que inundó el área de acceso a la capilla.', 'resuelto', 'medio', NULL, NULL, 11, 'Mérida', 'Rangel', 'San Rafael', 'Capilla de Piedra de San Rafael de Mucuchíes', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'G-20000404-3', 'G-20000404-3'),
+    (7, '2026-10-18 14:00', '2026-11-02', 'Árbol caído sobre la vía hacia Los Médanos.', 'resuelto', 'bajo', NULL, NULL, 23, NULL, NULL, NULL, NULL, 'Falcón', 'Miranda', 'Av. Los Médanos', 11.415, -69.68, 11.418, -69.676, 'G-20000505-4', 'G-20000505-4'),
+    (8, '2026-12-02 13:20', '2027-02-03', 'Pintura vandálica en la fachada.', 'activo', 'bajo', '2027-02-24', 'Se espera la autorización para la restauración.', 28, 'Zulia', 'Maracaibo', 'Bolívar', 'Catedral de Maracaibo', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'G-20000202-1', NULL);
 
 COMMIT;
 
