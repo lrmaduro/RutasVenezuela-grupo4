@@ -28,6 +28,14 @@ CALL sp_registrar_estado('Lara', 'Iribarren', 'Catedral');
 CALL sp_eliminar_territorio('estado', NULL, NULL, 'Lara');
 ROLLBACK;
 
+-- debe funcionar: cambiar el nombre de una parroquia, un municipio y un estado con hitos, rutas y evaluaciones
+BEGIN;
+CALL sp_renombrar_territorio('parroquia', 'Distrito Capital', 'Libertador', 'Catedral', 'Parroquia de prueba');
+CALL sp_renombrar_territorio('municipio', 'Distrito Capital', NULL, 'Libertador', 'Municipio de prueba');
+CALL sp_renombrar_territorio('estado', NULL, NULL, 'Distrito Capital', 'Estado de prueba');
+CALL sp_renombrar_territorio('estado', NULL, NULL, 'Sucre', 'Otro estado de prueba');
+ROLLBACK;
+
 -- debe fallar: RR-03 (dom_hito_estado_operativo)
 BEGIN;
 UPDATE hito SET estado_operativo = 'abierto' WHERE nombre = 'Catedral de Caracas';
@@ -192,7 +200,7 @@ BEGIN;
 DELETE FROM incluye_hito WHERE ruta_nombre = 'Aventura en la Gran Sabana' AND orden = 2;
 ROLLBACK;
 
--- debe fallar: RR-23 (exp_incluye_hito_r_23)
+-- debe fallar: RR-23 (debe estar en el municipio de la ruta)
 BEGIN;
 INSERT INTO ruta (nombre_estado, nombre_municipio, nombre) VALUES ('Zulia', 'Maracaibo', 'Ruta de prueba');
 INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden)
@@ -418,6 +426,22 @@ ROLLBACK;
 BEGIN;
 CALL sp_registrar_evaluacion('cédula de identidad', 'V-20111222', CAST(5 AS SMALLINT), CAST(5 AS SMALLINT), 'Prueba',
                              NULL, NULL, NULL, 'Zulia', 'Maracaibo', 'Bolívar', 'Teatro Baralt');
+ROLLBACK;
+
+-- debe fallar: RR-47 (respalda una evaluación de la ruta)
+BEGIN;
+DELETE FROM realiza;
+ROLLBACK;
+
+-- debe fallar: RR-47 (respalda una evaluación de la ruta)
+BEGIN;
+UPDATE realiza_fecha_hora SET fecha_hora = '2030-01-01 08:00'
+ WHERE num_doc_visitante = 'V-20111222' AND ruta_nombre = 'Ruta del Casco Histórico de Caracas';
+ROLLBACK;
+
+-- debe fallar: RR-48 (respalda una evaluación del hito)
+BEGIN;
+DELETE FROM registra;
 ROLLBACK;
 
 -- debe funcionar: RR-49, la evaluación queda con el recorrido verificado aunque se indique FALSE

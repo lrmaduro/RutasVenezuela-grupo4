@@ -12,13 +12,13 @@
 CREATE VIEW vr01_afluencia AS
 SELECT 'Hito' AS tipo, hito_estado AS estado, hito_municipio AS municipio, hito_nombre AS nombre,
        CAST(fecha_hora AS DATE) AS fecha, COUNT(*) AS visitas,   -- excepción: CAST a DATE para agrupar por día
-       COUNT(DISTINCT num_doc_visitante) AS visitantes_distintos
+       COUNT(DISTINCT tipo_doc_visitante || ' ' || num_doc_visitante) AS visitantes_distintos
   FROM registra_fecha_hora
  GROUP BY hito_estado, hito_municipio, hito_nombre, CAST(fecha_hora AS DATE)   -- excepción: CAST a DATE para agrupar por día
 UNION ALL
 SELECT 'Ruta', ruta_estado, ruta_municipio, ruta_nombre,
        CAST(fecha_hora AS DATE), COUNT(*),   -- excepción: CAST a DATE para agrupar por día
-       COUNT(DISTINCT num_doc_visitante)
+       COUNT(DISTINCT tipo_doc_visitante || ' ' || num_doc_visitante)
   FROM realiza_fecha_hora
  GROUP BY ruta_estado, ruta_municipio, ruta_nombre, CAST(fecha_hora AS DATE)   -- excepción: CAST a DATE para agrupar por día
  ORDER BY 1, 5 DESC, 4;

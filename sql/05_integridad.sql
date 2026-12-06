@@ -132,6 +132,37 @@ BEGIN
     RETURN '' || p_numero;
 END $$;
 
+-- Al cambiar el nombre de un territorio, ON UPDATE CASCADE actualiza las tablas
+-- una por una y, por un momento, unas tienen el nombre nuevo y otras el viejo.
+-- Estas funciones dicen si la clave anterior (OLD) ya no existe: en ese caso solo
+-- cambió el nombre y los triggers no repiten su revisión. Al insertar, OLD es
+-- nulo, devuelven FALSE y la revisión se hace.
+-- Autor: Mauricio
+CREATE OR REPLACE FUNCTION fn_hito_renombrado(p_estado VARCHAR, p_municipio VARCHAR, p_parroquia VARCHAR, p_nombre VARCHAR)
+RETURNS BOOLEAN LANGUAGE plpgsql AS $$
+BEGIN
+    RETURN p_nombre IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM hito WHERE nombre_estado = p_estado AND nombre_municipio = p_municipio
+                          AND nombre_parroquia = p_parroquia AND nombre = p_nombre);
+END $$;
+
+-- Autor: Carlota
+CREATE OR REPLACE FUNCTION fn_ruta_renombrada(p_estado VARCHAR, p_municipio VARCHAR, p_nombre VARCHAR)
+RETURNS BOOLEAN LANGUAGE plpgsql AS $$
+BEGIN
+    RETURN p_nombre IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM ruta WHERE nombre_estado = p_estado AND nombre_municipio = p_municipio
+                          AND nombre = p_nombre);
+END $$;
+
+-- Autor: Luis
+CREATE OR REPLACE FUNCTION fn_visitante_renombrado(p_tipo_doc VARCHAR, p_num_doc VARCHAR)
+RETURNS BOOLEAN LANGUAGE plpgsql AS $$
+BEGIN
+    RETURN p_num_doc IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM visitante WHERE tipo_documento = p_tipo_doc AND numero_documento = p_num_doc);
+END $$;
+
 -- =============================================================================
 -- 1. TERRITORIO · Autor: Mauricio
 -- =============================================================================
@@ -338,7 +369,7 @@ BEGIN
        AND hito_parroquia = p_parroquia AND hito_nombre = p_hito AND fecha_hora = p_fecha_vieja;
 END $$;
 
--- RR-09: si es la última fecha del paso, se borra el paso completo.
+-- RR-09: si el paso no tiene otras fechas, se borra el paso completo.
 -- Autor: Mauricio
 CREATE OR REPLACE PROCEDURE sp_eliminar_paso(p_tipo_doc VARCHAR, p_num_doc VARCHAR, p_estado VARCHAR, p_municipio VARCHAR,
                                              p_parroquia VARCHAR, p_hito VARCHAR, p_fecha_hora TIMESTAMP)
@@ -349,8 +380,8 @@ BEGIN
     SELECT COUNT(*) INTO v_fechas FROM registra_fecha_hora
      WHERE tipo_doc_visitante = p_tipo_doc AND num_doc_visitante = p_num_doc
        AND hito_estado = p_estado AND hito_municipio = p_municipio
-       AND hito_parroquia = p_parroquia AND hito_nombre = p_hito;
-    IF v_fechas = 1 THEN
+       AND hito_parroquia = p_parroquia AND hito_nombre = p_hito AND fecha_hora <> p_fecha_hora;
+    IF v_fechas = 0 THEN
         DELETE FROM registra
          WHERE tipo_doc_visitante = p_tipo_doc AND num_doc_visitante = p_num_doc
            AND hito_estado = p_estado AND hito_municipio = p_municipio
@@ -452,7 +483,7 @@ CREATE TRIGGER trg_parada_modificar BEFORE UPDATE ON parada
 -- Autor: Carlota
 CREATE OR REPLACE FUNCTION fn_t_via_modificar() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF NEW.estado_habilitacion <> 'habilitada' THEN
+    IF NEW.estado_habilitacion <> 'habilitada' AND OLD.estado_habilitacion = 'habilitada' THEN
         IF EXISTS (SELECT 1 FROM adyacente_a a
                      JOIN parada p ON p.codigo_terminal = a.codigo_terminal
                     WHERE a.via_estado = OLD.nombre_estado AND a.via_municipio = OLD.nombre_municipio
@@ -632,6 +663,8 @@ BEGIN
     RETURN v_hitos + v_paradas;
 END $$;
 
+-- RR-21 y RR-23 al agregar un hito: el de orden 1 está en el estado y municipio de
+-- la ruta. RR-23 no es un CHECK porque impediría cambiar el nombre de un territorio.
 -- Autor: Carlota
 CREATE OR REPLACE FUNCTION fn_t_incluye_hito_insertar() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
@@ -640,6 +673,9 @@ BEGIN
     v_total := fn_elementos_ruta(NEW.ruta_estado, NEW.ruta_municipio, NEW.ruta_nombre);
     IF NEW.orden <> v_total + 1 THEN
         RAISE EXCEPTION 'RR-21: el siguiente orden de la ruta % es %', NEW.ruta_nombre, v_total + 1;
+    END IF;
+    IF NEW.orden = 1 AND (NEW.hito_estado <> NEW.ruta_estado OR NEW.hito_municipio <> NEW.ruta_municipio) THEN
+        RAISE EXCEPTION 'RR-23: el primer hito de la ruta % debe estar en el municipio de la ruta', NEW.ruta_nombre;
     END IF;
     RETURN NEW;
 END $$;
@@ -950,7 +986,7 @@ BEGIN
        AND ruta_municipio = p_municipio AND ruta_nombre = p_ruta AND fecha_hora = p_fecha_vieja;
 END $$;
 
--- RR-24: si es la última fecha del recorrido, se borra el recorrido completo.
+-- RR-24: si el recorrido no tiene otras fechas, se borra el recorrido completo.
 -- Autor: Carlota
 CREATE OR REPLACE PROCEDURE sp_eliminar_recorrido(p_tipo_doc VARCHAR, p_num_doc VARCHAR, p_estado VARCHAR,
                                                   p_municipio VARCHAR, p_ruta VARCHAR, p_fecha_hora TIMESTAMP)
@@ -960,8 +996,8 @@ DECLARE
 BEGIN
     SELECT COUNT(*) INTO v_fechas FROM realiza_fecha_hora
      WHERE tipo_doc_visitante = p_tipo_doc AND num_doc_visitante = p_num_doc AND ruta_estado = p_estado
-       AND ruta_municipio = p_municipio AND ruta_nombre = p_ruta;
-    IF v_fechas = 1 THEN
+       AND ruta_municipio = p_municipio AND ruta_nombre = p_ruta AND fecha_hora <> p_fecha_hora;
+    IF v_fechas = 0 THEN
         DELETE FROM realiza
          WHERE tipo_doc_visitante = p_tipo_doc AND num_doc_visitante = p_num_doc AND ruta_estado = p_estado
            AND ruta_municipio = p_municipio AND ruta_nombre = p_ruta;
@@ -1336,6 +1372,7 @@ CREATE TRIGGER trg_incluye_insertar BEFORE INSERT ON incluye
 CREATE OR REPLACE FUNCTION fn_t_credencial_canje() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.fecha_hora_canje IS NOT NULL AND NEW.hito_nombre IS NOT NULL
+       AND NOT fn_hito_renombrado(OLD.hito_estado, OLD.hito_municipio, OLD.hito_parroquia, OLD.hito_nombre)
        AND NOT EXISTS (SELECT 1 FROM horario_visita
                         WHERE hito_estado = NEW.hito_estado AND hito_municipio = NEW.hito_municipio
                           AND hito_parroquia = NEW.hito_parroquia AND hito_nombre = NEW.hito_nombre
@@ -1474,6 +1511,10 @@ BEGIN
     v_anio := EXTRACT(YEAR FROM p_fecha_hora_visita);   -- excepción: EXTRACT para el año del código CRD-AAAA-nnnn
     v_prefijo := 'CRD-' || v_anio || '-';
     SELECT COUNT(*) + 1 INTO v_numero FROM credencial WHERE codigo_verificacion LIKE v_prefijo || '%';
+    -- Si el número ya se usó (alguna credencial se borró), se prueba con el siguiente.
+    WHILE EXISTS (SELECT 1 FROM credencial WHERE codigo_verificacion = v_prefijo || fn_cuatro_cifras(v_numero)) LOOP
+        v_numero := v_numero + 1;
+    END LOOP;
     INSERT INTO credencial (codigo_verificacion, fecha_hora_visita, monto_abonado, cantidad_beneficiarios, estado,
                             tipo_doc_visitante, num_doc_visitante, hito_estado, hito_municipio, hito_parroquia,
                             hito_nombre, rif_comercio, nombre_servicio, id_validador)
@@ -1603,11 +1644,13 @@ END $$;
 -- RR-42: la incidencia de un visitante o guía está preliminar si y solo si
 -- ninguna institución la verificó.
 -- RR-44: una incidencia solo está activa hasta su fecha estimada de resolución
--- o, si tiene prórroga, hasta la fecha de la prórroga.
+-- o, si tiene prórroga, hasta la fecha de la prórroga. Se revisa al activarla y
+-- al cambiar sus fechas.
 -- Autor: Mauricio
 CREATE OR REPLACE FUNCTION fn_t_incidencia_estado() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
-    v_limite incidencia.fecha_estimada_resolucion%TYPE;
+    v_limite   incidencia.fecha_estimada_resolucion%TYPE;
+    v_anterior incidencia.fecha_estimada_resolucion%TYPE;
 BEGIN
     IF (EXISTS (SELECT 1 FROM visitante WHERE id_generador = NEW.id_generador)
         OR EXISTS (SELECT 1 FROM guia WHERE id_generador = NEW.id_generador))
@@ -1619,6 +1662,13 @@ BEGIN
         v_limite := NEW.fecha_prorroga;
         IF v_limite IS NULL THEN
             v_limite := NEW.fecha_estimada_resolucion;
+        END IF;
+        v_anterior := OLD.fecha_prorroga;
+        IF v_anterior IS NULL THEN
+            v_anterior := OLD.fecha_estimada_resolucion;
+        END IF;
+        IF OLD.estado = 'activo' AND v_limite = v_anterior THEN
+            RETURN NEW;
         END IF;
         IF v_limite IS NULL OR v_limite < CURRENT_DATE THEN   -- excepción: CURRENT_DATE para comparar con hoy
             RAISE EXCEPTION 'RR-44: la incidencia % no puede estar activa: pasó su fecha de resolución sin prórroga vigente',
@@ -1744,6 +1794,11 @@ BEGIN
     IF v_fecha IS NULL THEN
         v_fecha := CURRENT_DATE;   -- excepción: CURRENT_DATE si no se indica la fecha de emisión
     END IF;
+    IF fn_hito_renombrado(OLD.hito_estado, OLD.hito_municipio, OLD.hito_parroquia, OLD.hito_nombre)
+       OR fn_ruta_renombrada(OLD.ruta_estado, OLD.ruta_municipio, OLD.ruta_nombre)
+       OR fn_visitante_renombrado(OLD.tipo_doc_visitante, OLD.num_doc_visitante) THEN
+        RETURN NEW;
+    END IF;
     IF NEW.ruta_nombre IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM realiza_fecha_hora
                         WHERE tipo_doc_visitante = NEW.tipo_doc_visitante AND num_doc_visitante = NEW.num_doc_visitante
@@ -1765,6 +1820,62 @@ BEGIN
 END $$;
 CREATE TRIGGER trg_evaluacion_respaldo BEFORE INSERT OR UPDATE ON evaluacion
     FOR EACH ROW EXECUTE FUNCTION fn_t_evaluacion_respaldo();
+
+-- RR-47 y RR-48 del otro lado: no se borra ni se cambia de fecha el recorrido (o
+-- el paso) que respalda una evaluación ya emitida.
+-- Autor: Luis
+CREATE OR REPLACE FUNCTION fn_t_realiza_fecha_hora_respaldo() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT fn_ruta_renombrada(OLD.ruta_estado, OLD.ruta_municipio, OLD.ruta_nombre)
+       AND NOT fn_visitante_renombrado(OLD.tipo_doc_visitante, OLD.num_doc_visitante)
+       AND EXISTS (SELECT 1 FROM evaluacion e
+                    WHERE e.tipo_doc_visitante = OLD.tipo_doc_visitante
+                      AND e.num_doc_visitante = OLD.num_doc_visitante
+                      AND e.ruta_estado = OLD.ruta_estado
+                      AND e.ruta_municipio = OLD.ruta_municipio
+                      AND e.ruta_nombre = OLD.ruta_nombre
+                      AND NOT EXISTS (SELECT 1 FROM realiza_fecha_hora f
+                                       WHERE f.tipo_doc_visitante = OLD.tipo_doc_visitante
+                                         AND f.num_doc_visitante = OLD.num_doc_visitante
+                                         AND f.ruta_estado = OLD.ruta_estado
+                                         AND f.ruta_municipio = OLD.ruta_municipio
+                                         AND f.ruta_nombre = OLD.ruta_nombre
+                                         AND (e.fecha_emision IS NULL
+                                              OR CAST(f.fecha_hora AS DATE) <= e.fecha_emision))) THEN   -- excepción: CAST a DATE para comparar días
+        RAISE EXCEPTION 'RR-47: este recorrido respalda una evaluación de la ruta %', OLD.ruta_nombre;
+    END IF;
+    RETURN OLD;
+END $$;
+CREATE TRIGGER trg_realiza_fecha_hora_respaldo AFTER DELETE OR UPDATE ON realiza_fecha_hora
+    FOR EACH ROW EXECUTE FUNCTION fn_t_realiza_fecha_hora_respaldo();
+
+-- Autor: Luis
+CREATE OR REPLACE FUNCTION fn_t_registra_fecha_hora_respaldo() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT fn_hito_renombrado(OLD.hito_estado, OLD.hito_municipio, OLD.hito_parroquia, OLD.hito_nombre)
+       AND NOT fn_visitante_renombrado(OLD.tipo_doc_visitante, OLD.num_doc_visitante)
+       AND EXISTS (SELECT 1 FROM evaluacion e
+                    WHERE e.tipo_doc_visitante = OLD.tipo_doc_visitante
+                      AND e.num_doc_visitante = OLD.num_doc_visitante
+                      AND e.hito_estado = OLD.hito_estado
+                      AND e.hito_municipio = OLD.hito_municipio
+                      AND e.hito_parroquia = OLD.hito_parroquia
+                      AND e.hito_nombre = OLD.hito_nombre
+                      AND NOT EXISTS (SELECT 1 FROM registra_fecha_hora f
+                                       WHERE f.tipo_doc_visitante = OLD.tipo_doc_visitante
+                                         AND f.num_doc_visitante = OLD.num_doc_visitante
+                                         AND f.hito_estado = OLD.hito_estado
+                                         AND f.hito_municipio = OLD.hito_municipio
+                                         AND f.hito_parroquia = OLD.hito_parroquia
+                                         AND f.hito_nombre = OLD.hito_nombre
+                                         AND (e.fecha_emision IS NULL
+                                              OR CAST(f.fecha_hora AS DATE) <= e.fecha_emision))) THEN   -- excepción: CAST a DATE para comparar días
+        RAISE EXCEPTION 'RR-48: este paso respalda una evaluación del hito %', OLD.hito_nombre;
+    END IF;
+    RETURN OLD;
+END $$;
+CREATE TRIGGER trg_registra_fecha_hora_respaldo AFTER DELETE OR UPDATE ON registra_fecha_hora
+    FOR EACH ROW EXECUTE FUNCTION fn_t_registra_fecha_hora_respaldo();
 
 -- El visitante evalúa una ruta o un hito. Código RES-nnnn (consecutivo).
 -- Autor: Luis

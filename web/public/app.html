@@ -2878,7 +2878,7 @@
           incReject: (d) => [proc("sp_descartar_incidencia", d.num)],
           incExtend: (d) => {
             const i = INCS.find((x) => x.c === String(d.num)),
-              f = new Date((i.res || TODAY) + "T12:00:00Z"),
+              f = new Date((i.res > TODAY ? i.res : TODAY) + "T12:00:00Z"),
               motivo = "Prórroga de 7 días otorgada por " + S.actor.label;
             f.setUTCDate(f.getUTCDate() + 7);
             return [

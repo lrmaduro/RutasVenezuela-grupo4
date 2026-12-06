@@ -45,12 +45,6 @@ ALTER TABLE parada
     ADD CONSTRAINT exp_parada_r_11
         CHECK (hora_apertura < hora_cierre);
 
--- RR-23: el hito de orden 1 está en el estado y municipio de la ruta.
--- Autor: Carlota
-ALTER TABLE incluye_hito
-    ADD CONSTRAINT exp_incluye_hito_r_23
-        CHECK (orden <> 1 OR (hito_estado = ruta_estado AND hito_municipio = ruta_municipio));
-
 -- RR-30: la fecha de vencimiento de la experiencia es posterior a la de activación.
 -- Autor: Luis
 ALTER TABLE experiencia
