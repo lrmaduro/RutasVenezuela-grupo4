@@ -1,20 +1,12 @@
 # Dependencias
 node_modules/
-venv/
-__pycache__/
-*.pyc
 
-# Builds
-dist/
-build/
-*.class
-
-# Entorno / secretos
+# Entorno y contraseñas
 .env
-.env.local
-*.pem
+.env.*
+!.env.example
 
-# Sistema operativo / editor
+# Sistema operativo y editor
 .DS_Store
 Thumbs.db
 .vscode/

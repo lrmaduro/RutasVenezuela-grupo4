@@ -1,19 +1,15 @@
-// Sale con 0 si la base responde a "select 1"; 1 si no.
+// Comprueba que la base responde con la cuenta de la aplicación.
+// Uso: npm run db:check     Autor: Mauricio
 import pg from "pg";
 
-const url = process.env.DATABASE_URL;
-if (!url) {
-  console.error("Falta DATABASE_URL en .env.local.");
-  process.exit(1);
-}
-const client = new pg.Client({ connectionString: url });
+const cliente = new pg.Client({ connectionString: process.env.DATABASE_URL });
 try {
-  await client.connect();
-  await client.query("select 1");
-  console.log("ok: la base responde.");
-  await client.end();
-  process.exit(0);
+  if (!process.env.DATABASE_URL) throw new Error("falta DATABASE_URL en web/.env (ver .env.example)");
+  await cliente.connect();
+  const { rows } = await cliente.query("SELECT current_user AS cuenta, COUNT(*) AS rutas FROM va_ruta");
+  console.log(`La base responde: cuenta ${rows[0].cuenta}, ${rows[0].rutas} rutas.`);
 } catch (err) {
-  console.error(`fallo: ${err.message}`);
-  process.exit(1);
+  console.error(`La base no responde: ${err.message || err.code}`);
+  process.exitCode = 1;
 }
+await cliente.end().catch(() => {});

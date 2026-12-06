@@ -1,6 +1,7 @@
 <!doctype html>
 <html>
   <head>
+    <link rel="icon" href="data:," />
     <meta charset="utf8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <style>
@@ -2141,7 +2142,7 @@
           }
         }
 
-        /* ================= Datos (se cargan de la base por /api/datos) ================= */
+        /* ================= Datos (se cargan de las vistas de la base) ================= */
         const ROLES = {
           visitante: {
             label: "Visitante / Turista",
@@ -2151,9 +2152,9 @@
           },
           guia: {
             label: "Guía / Baquiano",
-            sub: "RTN o código de licencia",
-            id: "Registro turístico (RTN) o código de licencia",
-            ph: "RTN o licencia",
+            sub: "Registro turístico (RTN)",
+            id: "Registro turístico (RTN)",
+            ph: "RNT-0000",
           },
           comercio: {
             label: "Comercio / Aliado",
@@ -2233,6 +2234,8 @@
             mun: "",
             hitos: [],
             modos: [],
+            via: "",
+            cat: "",
             accesible: true,
             hora: "08:30",
           },
@@ -2259,69 +2262,744 @@
           store("state", {
             role: S.role,
             a11y: S.a11y,
-            actor: S.actor ? { rol: S.actor.rol, id: S.actor.id } : null,
+            actor: S.actor ? { rol: S.actor.rol } : null,
           });
         }
 
-        /* ================= Conexión con la API (todas las lecturas y escrituras pasan por el servidor) ================= */
+        /* ================= Conexión con el servidor: vistas (lecturas) y procedimientos (escrituras) ================= */
         async function api(path, body) {
           let r;
           try {
-            r = await fetch(path, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(body),
-            });
+            r = await fetch(
+              path,
+              body && {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(body),
+              },
+            );
           } catch (e) {
             throw new Error("No hay conexión con el servidor.");
           }
           const j = await r
             .json()
             .catch(() => ({ ok: false, error: "Respuesta no válida del servidor." }));
-          if (!j.ok) throw new Error(j.error || "Error del servidor.");
+          if (!j.ok)
+            throw Object.assign(new Error(j.error || "Error del servidor."), { estado: r.status });
           return j;
         }
-        const actorRef = () => (S.actor ? { rol: S.actor.rol, id: S.actor.id } : null);
-        const accion = (op, datos) =>
-          api("/api/accion", { op, actor: actorRef(), datos: datos || {} });
+        const vista = async (nombre, filtros) =>
+          (await api(`/api/vista/${nombre}${filtros ? "?" + new URLSearchParams(filtros) : ""}`))
+            .filas;
+
+        /* ---------- Lecturas: agrupa las filas de las vistas para las pantallas ---------- */
+        const may = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : "");
+        const hhmm = (t) => (t ? t.slice(0, 5) : "");
+        const rango = (a, b, sep) => (a && b ? hhmm(a) + sep + hhmm(b) : "—");
+        const unir = (...x) => x.filter(Boolean).join(" ");
+        const numero = (v) => Number(v ?? 0);
+        const unicos = (a) => [...new Set(a.filter((x) => x != null))];
+        const kHito = (r) =>
+          [r.hito_estado, r.hito_municipio, r.hito_parroquia, r.hito_nombre].join("|");
+        const kRuta = (r) => [r.ruta_estado, r.ruta_municipio, r.ruta_nombre].join("|");
+        const kVia = (r) => [r.via_estado, r.via_municipio, r.via_nombre].join("|");
+        const kLugar = (r) => [r.estado, r.municipio, r.nombre].join("|");
+        const kGuia = (r) => r.guia_registro + " · " + r.guia_licencia;
+        const kExp = (r) => r.exp_titulo + "|" + r.exp_fecha_activacion;
+        function agrupar(filas, clave) {
+          const g = new Map();
+          filas.forEach((f) => {
+            const k = clave(f);
+            if (!g.has(k)) g.set(k, []);
+            g.get(k).push(f);
+          });
+          return g;
+        }
+        const credencial = (r) => ({
+          c: r.codigo_verificacion,
+          h: r.hito_nombre || r.nombre_servicio + " · " + r.comercio,
+          f: (r.fecha_hora_visita || "").slice(0, 10),
+          hr: (r.fecha_hora_visita || "").slice(11, 16),
+          ben: r.cantidad_beneficiarios,
+          m: numero(r.monto_abonado),
+          st: may(r.estado),
+          val: r.validador_comercio || r.validador_guia || "—",
+          titular: unir(r.primer_nombre, r.primer_apellido),
+        });
+        const DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
+
+        async function cargarSesion() {
+          let filas = [];
+          if (S.actor)
+            filas = await vista("va_sesion").catch((e) => {
+              if (e.estado === 401) return [];
+              throw e;
+            });
+          const s = filas[0];
+          S.actor = s
+            ? {
+                rol: s.rol,
+                id: [s.clave1, s.clave2].filter(Boolean),
+                label:
+                  s.rol === "guia"
+                    ? s.etiqueta + " · " + s.etiqueta2
+                    : unir(s.etiqueta, s.etiqueta2),
+                val: s.id_validador,
+              }
+            : null;
+          if (!s) S.logged = false;
+          persist();
+        }
+        async function cargarPerfil() {
+          const a = S.actor;
+          if (a.rol === "guia") {
+            const [g] = await vista("va_guia", {
+              num_registro_turistico: a.id[0],
+              codigo_licencia: a.id[1],
+            });
+            const x = GUIAS.find((y) => y.n === a.id.join(" · "));
+            return { ...g, tarifa: g.tarifa_horaria, esp: x.esp, idi: x.idi };
+          }
+          if (a.rol === "comercio") {
+            const [c] = await vista("va_perfil_comercio");
+            return { ...c, ha: hhmm(c.hora_apertura), hc: hhmm(c.hora_cierre) };
+          }
+          if (a.rol === "ente") return (await vista("va_perfil_institucion"))[0];
+          const [v, acc] = await Promise.all([
+            vista("va_perfil_visitante"),
+            vista("va_perfil_accesibilidad"),
+          ]);
+          return { ...v[0], acc: acc.map((x) => x.accesibilidad) };
+        }
+        async function cargarReportes() {
+          const [r1, r2, r3, r4, r5, r6, r7] = await Promise.all(
+            [
+              "vr01_afluencia",
+              "vr02_conservacion_hitos",
+              "vr03_demanda_servicios",
+              "vr04_incidencias",
+              "vr05_desempeno_rutas",
+              "vr06_experiencias",
+              "vr07_disponibilidad_paradas",
+            ].map((v) => vista(v)),
+          );
+          const suma = (g, k) => g.reduce((s, r) => s + numero(r[k]), 0);
+          VISITAS = r1.map((r) => ({
+            mes: r.fecha.slice(0, 7),
+            e: r.estado,
+            n: numero(r.visitas),
+          }));
+          REPDATA = {
+            afluencia: [...agrupar(r1, (r) => r.tipo + kLugar(r)).values()].map((g) => ({
+              tipo: may(g[0].tipo),
+              h: g[0].nombre,
+              m: g[0].municipio,
+              e: g[0].estado,
+              v: suma(g, "visitas"),
+              vd: suma(g, "visitantes_distintos"),
+            })),
+            conservacion: r2.map((r) => ({
+              e: r.estado,
+              m: r.municipio,
+              total: numero(r.total_hitos),
+              disp: numero(r.disponibles),
+              rest: numero(r.en_restauracion),
+              claus: numero(r.clausurados),
+              inc: numero(r.con_incidencia_activa),
+              pct: (100 * numero(r.disponibles)) / numero(r.total_hitos),
+            })),
+            demanda: r3.map((r) => ({
+              com: r.comercio,
+              s: r.servicio,
+              tip: r.tipologia || "",
+              res: numero(r.credenciales),
+              can: numero(r.canjeadas),
+              ben: numero(r.beneficiarios),
+              monto: numero(r.monto_abonado),
+            })),
+            severidad: [...agrupar(r4, (r) => r.severidad + "|" + r.estado).values()].map((g) => ({
+              sev: may(g[0].severidad),
+              st: may(g[0].estado),
+              n: suma(g, "incidencias"),
+              hit: suma(g, "en_hitos"),
+              via: suma(g, "en_vias"),
+              dias:
+                g[0].estado === "resuelto"
+                  ? suma(g, "dias_resolucion") / suma(g, "incidencias")
+                  : null,
+            })),
+            desempeno: r5.map((r) => ({
+              r: r.ruta,
+              o: `${r.municipio}, ${r.estado}`,
+              e: r.estado,
+              tipo: may(r.tipo),
+              dif: may(r.nivel_dificultad),
+              rec: numero(r.recorridos),
+              ev: numero(r.evaluaciones),
+              cal: numero(r.calificacion_promedio),
+              seg: numero(r.seguridad_promedio),
+              inc: numero(r.incidencias_activas_en_vias),
+            })),
+            promos: [...agrupar(r6, (r) => r.titulo + r.fecha_activacion).values()].map((g) => ({
+              t: g[0].titulo,
+              ini: g[0].fecha_activacion,
+              fin: g[0].fecha_vencimiento || g[0].fecha_activacion,
+              com: g[0].comercio,
+              guia: kGuia(g[0]),
+              ruta: g[0].ruta,
+              hitos: numero(g[0].hitos),
+              serv: unicos(g.map((r) => r.servicio_integrado)).join(", ") || "—",
+              precio: numero(g[0].precio_total),
+              desc: numero(g[0].porcentaje_descuento),
+              cupo: numero(g[0].cupo_maximo),
+            })),
+            paradas: r7.map((r) => ({
+              c: r.codigo_terminal,
+              n: r.parada,
+              mod: r.modalidad,
+              st: may(r.estado_operativo),
+              hor: rango(r.hora_apertura, r.hora_cierre, "–"),
+              vh: numero(r.vias_habilitadas),
+              vc: numero(r.vias_cerradas),
+              inc: numero(r.incidencias_activas),
+              hab: r.operativa ? "Sí" : "No",
+            })),
+          };
+        }
         async function cargar() {
-          const j = await api("/api/datos", { actor: actorRef() });
-          if (S.actor && !j.actor) {
-            S.actor = null;
-            S.logged = false;
-            persist();
-          } else if (j.actor) S.actor = j.actor;
-          const d = j.datos;
-          TODAY = d.HOY;
-          HITOS = d.HITOS;
-          PARADAS = d.PARADAS;
-          AR_RES = d.AR_RES;
-          RUTAS = d.RUTAS;
-          EXPS = d.EXPS;
-          CREDS = d.CREDS;
-          INCS = d.INCS;
-          RESENAS = d.RESENAS;
-          VERIFIED = d.VERIFIED;
-          TERR = d.TERR;
-          MODS = d.MODS;
-          IDIOMAS = d.IDIOMAS;
-          CATEGORIAS = d.CATEGORIAS;
-          VIAS = d.VIAS;
-          SERVS = d.SERVS;
-          HIST = d.HIST;
-          GUIAS = d.GUIAS;
-          ACTORES = d.ACTORES;
-          VALIDADORES = d.VALIDADORES;
-          PERFIL = d.PERFIL;
-          VISITAS = d.VISITAS;
-          REPDATA = d.REPORTS;
+          const d = new Date();
+          TODAY = [d.getFullYear(), d.getMonth() + 1, d.getDate()]
+            .map((n) => String(n).padStart(2, "0"))
+            .join("-");
+          await cargarSesion();
+          IDIOMAS = (await vista("va_idioma")).map((i) => ({
+            n: i.nombre,
+            vis: numero(i.visitantes),
+            guias: numero(i.guias),
+          }));
+          if (!S.actor) return;
+          const V = {};
+          const nombres =
+            `va_territorio va_categoria va_modalidad va_hito_evento va_hito_parada va_anclaje va_parada va_via
+            va_via_modalidad va_via_tridimensionalidad va_ruta va_ruta_hito va_ruta_parada va_ruta_via va_ruta_modalidad
+            va_ruta_guia va_guia va_guia_idioma va_guia_especialidad va_comercio va_servicio va_experiencia
+            va_experiencia_hito va_experiencia_servicio va_incidencia va_evaluacion va_credencial vc01_ficha_hito
+            vc01_horario_hito vc02_rutas_categoria`
+              .split(/\s+/)
+              .concat(S.actor.rol === "visitante" ? "va_historial" : []);
+          await Promise.all(nombres.map(async (n) => (V[n] = await vista(n))));
+          const por = (nombre, clave) => {
+            const g = agrupar(V[nombre], clave);
+            return (k) => g.get(k) || [];
+          };
+          const orden = (a, b) => a.orden - b.orden;
+
+          TERR = {};
+          V.va_territorio.forEach((r) => {
+            const e = (TERR[r.estado] ||= {});
+            if (r.municipio && r.parroquia) (e[r.municipio] ||= []).push(r.parroquia);
+          });
+          CATEGORIAS = V.va_categoria.map((c) => c.nombre);
+          MODS = V.va_modalidad.map((m) => ({ n: m.nombre, rutas: numero(m.rutas) }));
+
+          const tipoRuta = new Map(V.va_ruta.map((r) => [kLugar(r), may(r.tipo)]));
+          const kFicha = (r) => [r.estado, r.municipio, r.parroquia, r.hito].join("|");
+          const horarios = por("vc01_horario_hito", kFicha),
+            eventos = por("va_hito_evento", kHito),
+            cercanas = por("va_hito_parada", kHito);
+          HITOS = [...agrupar(V.vc01_ficha_hito, kFicha)].map(([k, g]) => {
+            const h = g[0],
+              hs = horarios(k).sort(
+                (a, b) => DIAS.indexOf(a.dia_semana) - DIAS.indexOf(b.dia_semana),
+              );
+            return {
+              k,
+              n: h.hito,
+              e: h.estado,
+              m: h.municipio,
+              p: h.parroquia,
+              cat: unicos(g.map((r) => r.categoria)),
+              op: may(h.estado_operativo),
+              elev: numero(h.elevacion),
+              ll: [numero(h.latitud), numero(h.longitud)],
+              acc: h.libre_acceso,
+              visita:
+                hs
+                  .map((x) => `${x.dia_semana} ${rango(x.hora_apertura, x.hora_cierre, "–")}`)
+                  .join(" · ") || (h.libre_acceso ? "Libre acceso" : "Sin horario registrado"),
+              horario: hs.map((x) => ({
+                d: x.dia_semana,
+                a: hhmm(x.hora_apertura),
+                c: hhmm(x.hora_cierre),
+              })),
+              eventos: eventos(k).map(
+                (x) => x.nombre + (x.fecha_inicio ? ` · ${x.fecha_inicio} al ${x.fecha_fin}` : ""),
+              ),
+              rutas: unicos(g.map((r) => (r.ruta_nombre ? kRuta(r) : null))).map((rk) => {
+                const [e, m, n] = rk.split("|");
+                return [tipoRuta.get(rk), `${n} (${m}, ${e})`, rk];
+              }),
+              paradas: cercanas(k)
+                .map((x) => [x.nombre, x.nombre_modalidad, Math.round(numero(x.distancia_m))])
+                .sort((a, b) => a[2] - b[2]),
+            };
+          });
+          HITOS.sort((a, b) => a.n.localeCompare(b.n, "es"));
+
+          PARADAS = [...agrupar(V.va_parada, (x) => x.codigo_terminal).values()].map((g) => {
+            const x = g[0];
+            return {
+              c: x.codigo_terminal,
+              n: x.nombre || x.codigo_terminal,
+              mod: x.nombre_modalidad,
+              acc: x.adecuacion_discapacidad ? "Total" : "Ninguna",
+              st: may(x.estado_operativo),
+              tarifa: x.tarifa_basica == null ? "—" : usd(x.tarifa_basica),
+              freq: numero(x.frecuencia_min),
+              aforo: numero(x.aforo_maximo),
+              hor: rango(x.hora_apertura, x.hora_cierre, " – "),
+              disc: x.adecuacion_discapacidad
+                ? "Adecuada para personas con discapacidad"
+                : "Sin adecuación",
+              ll: [numero(x.latitud), numero(x.longitud)],
+              elev: numero(x.elevacion),
+              via: unicos(g.map((r) => r.via_nombre)).join(", ") || "sin vía adyacente",
+              eq: {
+                Techo: +!!x.techo,
+                Iluminación: +!!x.iluminacion,
+                Taquilla: +!!x.taquilla,
+                Vigilancia: +!!x.vigilancia,
+                Estacionamiento: +!!x.estacionamiento,
+                "Resguardo de bicicletas": +!!x.resguardo_bicicletas,
+              },
+            };
+          });
+
+          AR_RES = [...agrupar(V.va_anclaje, (a) => a.id_recurso_3d).values()].map((g) => ({
+            c: g[0].id_recurso_3d,
+            n: g[0].hito_nombre,
+            ll: [numero(g[0].latitud), numero(g[0].longitud)],
+            alt: numero(g[0].altitud_suelo),
+            az: numero(g[0].azimut),
+            inc: numero(g[0].inclinacion),
+            rot: numero(g[0].rotacion),
+            radio: numero(g[0].radio_activacion),
+            esc: numero(g[0].escala ?? 1),
+            links: unicos(g.map((r) => r.hipervinculo)),
+          }));
+
+          const rHitos = por("va_ruta_hito", kRuta),
+            rParadas = por("va_ruta_parada", kRuta),
+            rVias = por("va_ruta_via", kRuta),
+            rModos = por("va_ruta_modalidad", kRuta),
+            rGuias = por("va_ruta_guia", kRuta),
+            rCats = por("vc02_rutas_categoria", (r) => [r.estado, r.municipio, r.ruta].join("|"));
+          RUTAS = V.va_ruta.map((r) => {
+            const k = kLugar(r),
+              cats = rCats(k).map((x) => x.categoria);
+            return {
+              k,
+              c: k,
+              n: r.nombre,
+              e: r.estado,
+              m: r.municipio,
+              o: `${r.municipio}, ${r.estado}`,
+              tipo: may(r.tipo),
+              cat: cats.map(may).join(", ") || "Sin categoría",
+              cats,
+              dur: Math.round(numero(r.duracion_estimada) / 6) / 10,
+              ini: hhmm(r.mejor_horario_inicio) || "—",
+              dif: may(r.nivel_dificultad) || "—",
+              rec: numero(r.recorridos),
+              guias: rGuias(k).map(kGuia).join(", ") || "—",
+              modos: rModos(k).map((x) => x.nombre_modalidad),
+              hitos: rHitos(k).sort(orden).map(kHito),
+              paradas: rParadas(k)
+                .sort(orden)
+                .map((x) => x.codigo_terminal),
+              vias: rVias(k).map((x) => x.via_nombre),
+              viasK: rVias(k).map(kVia),
+            };
+          });
+
+          const vModos = por("va_via_modalidad", kVia),
+            vTri = por("va_via_tridimensionalidad", kVia);
+          VIAS = V.va_via.map((v) => ({
+            e: v.estado,
+            m: v.municipio,
+            n: v.nombre,
+            tipo: v.tipo_via || "",
+            terreno: v.condicion_terreno || "",
+            st: may(v.estado_habilitacion),
+            modos: vModos(kLugar(v)).map((x) => x.nombre_modalidad),
+            tri: vTri(kLugar(v)).map((x) => x.tridimensionalidad),
+          }));
+
+          const xHitos = por("va_experiencia_hito", kExp),
+            xServs = por("va_experiencia_servicio", kExp),
+            HUES = ["#c46a1f", "#1f6b50", "#2c74b3", "#7a4a2a", "#6a4fa0", "#a8452f"];
+          EXPS = V.va_experiencia.map((x, i) => {
+            const id = x.titulo + "|" + x.fecha_activacion;
+            return {
+              id,
+              t: x.titulo,
+              d: x.descripcion || "",
+              pub: x.razon_social,
+              rif: x.rif_comercio,
+              guia: kGuia(x),
+              cupo: numero(x.cupo_maximo),
+              ini: x.fecha_activacion,
+              fin: x.fecha_vencimiento || x.fecha_activacion,
+              precio: numero(x.precio_total),
+              desc: numero(x.porcentaje_descuento),
+              code: x.codigo_promocional || "—",
+              ruta: kRuta(x),
+              hitos: xHitos(id).map(kHito),
+              servs: xServs(id).map((s) => s.nombre_servicio),
+              hue: HUES[i % HUES.length],
+            };
+          });
+
+          const sExps = por(
+            "va_experiencia_servicio",
+            (r) => r.rif_comercio + "|" + r.nombre_servicio,
+          );
+          SERVS = V.va_servicio
+            .filter((s) => S.actor.rol !== "comercio" || s.rif_comercio === S.actor.id[0])
+            .map((s) => ({
+              n: s.nombre,
+              tip: s.tipologia || "",
+              rif: s.rif_comercio,
+              com: s.razon_social,
+              exps: sExps(s.rif_comercio + "|" + s.nombre).map((x) => x.exp_titulo),
+              em: numero(s.credenciales),
+              can: numero(s.canjeadas),
+              vig: numero(s.emitidas),
+            }));
+
+          const gIdiomas = por("va_guia_idioma", kGuia),
+            gEsp = por("va_guia_especialidad", kGuia),
+            gRutas = por("va_ruta_guia", kGuia);
+          GUIAS = V.va_guia.map((g) => {
+            const n = g.num_registro_turistico + " · " + g.codigo_licencia,
+              rutas = gRutas(n).map((r) => `${r.ruta_nombre} (${r.ruta_municipio})`);
+            return {
+              n,
+              rtn: g.num_registro_turistico,
+              lic: g.codigo_licencia,
+              cert: !!g.acreditacion,
+              acred: g.acreditacion || "",
+              idi: gIdiomas(n).map((x) => x.nombre_idioma),
+              esp: gEsp(n).map((x) => x.especialidad),
+              anos: numero(g.anios_trayectoria),
+              rutas: rutas.length ? rutas : ["Sin rutas adscritas"],
+              tarifa: numero(g.tarifa_horaria),
+              zona: g.zona_asignada || "Sin zona",
+            };
+          });
+          ACTORES = {
+            guia: GUIAS.map((g) => ({ id: [g.rtn, g.lic], label: g.n })),
+            comercio: V.va_comercio.map((c) => ({ id: [c.rif], label: c.razon_social })),
+          };
+          VALIDADORES = [
+            ...V.va_comercio.map((c) => ({
+              id: c.id_validador,
+              label: c.razon_social + " (comercio)",
+            })),
+            ...V.va_guia.map((g) => ({
+              id: g.id_validador,
+              label: `${g.num_registro_turistico} · ${g.codigo_licencia} (guía)`,
+            })),
+          ].filter((v) => v.id != null);
+
+          CREDS = V.va_credencial.map(credencial);
+          INCS = V.va_incidencia.map((r) => {
+            const narr = r.narrativa || "";
+            return {
+              c: String(r.numero_reporte),
+              a: r.hito_nombre || r.via_nombre,
+              tipo: r.hito_nombre ? "Hito" : "Tramo de vía",
+              e: r.hito_estado || r.via_estado,
+              inc: narr.length > 60 ? narr.slice(0, 57) + "…" : narr,
+              det: (r.fecha_hora_deteccion || "").slice(0, 16),
+              res: r.fecha_prorroga || r.fecha_estimada_resolucion || "",
+              prorroga: !!r.fecha_prorroga,
+              justif: r.justificacion,
+              sev: may(r.severidad),
+              st: may(r.estado),
+              por: r.reporta_institucion
+                ? "Ente público · " + r.reporta_institucion
+                : r.reporta_guia
+                  ? "Guía · " + r.reporta_guia
+                  : "Visitante",
+              narr,
+              verifica: r.verifica,
+              cierra: r.cierra,
+            };
+          });
+          INCS.sort((a, b) => b.c - a.c);
+          RESENAS = V.va_evaluacion.map((r) => ({
+            id: r.codigo_resena,
+            r: r.ruta_nombre ? "R:" + kRuta(r) : "H:" + kHito(r),
+            v: r.primer_nombre || "Visitante",
+            pais: r.pais_origen || "",
+            op: r.opinion || "",
+            cal: numero(r.calificacion),
+            seg: numero(r.indice_seguridad),
+            f: r.fecha_emision || "",
+            ver: r.verificacion_recorrido,
+          }));
+          HIST = (V.va_historial || [])
+            .map((r) => {
+              const ruta = r.tipo === "R",
+                k = ruta ? kLugar(r) : [r.estado, r.municipio, r.parroquia, r.nombre].join("|");
+              return {
+                id: JSON.stringify([r.tipo, k, r.fecha_hora]),
+                fh: r.fecha_hora.slice(0, 16),
+                tipo: ruta ? "Ruta completada" : "Paso por hito",
+                ref: r.nombre,
+                sub: (ruta ? "" : r.parroquia + " · ") + `${r.municipio}, ${r.estado}`,
+                code: r.tipo + ":" + k,
+              };
+            })
+            .sort((a, b) => b.fh.localeCompare(a.fh));
+          VERIFIED = {};
+          HIST.forEach((h) => (VERIFIED[h.code] ||= h.fh.slice(0, 10)));
+          PERFIL = await cargarPerfil();
+          if (S.actor.rol === "ente") await cargarReportes();
           buildReports();
+        }
+
+        /* ---------- Escrituras: cada acción es una lista de procedimientos de la base ---------- */
+        const proc = (nombre, ...args) => ({ nombre, args });
+        const partir = (clave, n) => {
+          const a = clave ? clave.split("|") : [];
+          return Array.from({ length: n }, (_, i) => a[i] ?? null);
+        };
+        const NIVEL = { e: "estado", m: "municipio", p: "parroquia" };
+        const CATALOGO = { m: "modalidad", i: "idioma" };
+        const faltan = (a, b) => a.filter((x) => !b.includes(x));
+        const OPS = {
+          registrarVisitante: (d) => [
+            proc(
+              "sp_registrar_visitante",
+              ...[d.tipo, d.num, d.nombre, null, d.apellido, null],
+              ...[null, null, null, d.pw, d.idioma],
+            ),
+          ],
+          terrAdd: (d) => [
+            proc(
+              {
+                e: "sp_registrar_estado",
+                m: "sp_registrar_municipio",
+                p: "sp_agregar_parroquia",
+              }[d.k],
+              ...[d.e, d.m, d.p],
+            ),
+          ],
+          terrRename: (d) => [
+            proc("sp_renombrar_territorio", NIVEL[d.k], d.e, d.m, d.viejo, d.nuevo),
+          ],
+          terrDel: (d) => [proc("sp_eliminar_territorio", NIVEL[d.k], d.e, d.m, d.n)],
+          viaSave: (d) => {
+            const k = [d.e, d.m, d.n],
+              datos = [d.tipo, d.terreno, d.st.toLowerCase()],
+              v = d.orig.length
+                ? VIAS.find((x) => [x.e, x.m, x.n].join("|") === d.orig.join("|"))
+                : { modos: d.modos.slice(0, 1), tri: [] };
+            return [
+              d.orig.length
+                ? proc("sp_modificar_via", ...d.orig, ...k, ...datos)
+                : proc("sp_registrar_via", ...k, ...datos, d.modos[0]),
+              ...faltan(d.modos, v.modos).map((x) => proc("sp_agregar_modalidad_via", ...k, x)),
+              ...faltan(v.modos, d.modos).map((x) => proc("sp_quitar_modalidad_via", ...k, x)),
+              ...faltan(d.tri, v.tri).map((x) => proc("sp_agregar_tridimensionalidad", ...k, x)),
+              ...faltan(v.tri, d.tri).map((x) => proc("sp_quitar_tridimensionalidad", ...k, x)),
+            ];
+          },
+          viaDel: (d) => [proc("sp_eliminar_via", d.e, d.m, d.n)],
+          catAdd: (d) => [proc("sp_agregar_catalogo", CATALOGO[d.k], d.n.toLowerCase())],
+          catRename: (d) => [
+            proc("sp_renombrar_catalogo", CATALOGO[d.k], d.viejo, d.nuevo.toLowerCase()),
+          ],
+          catDel: (d) => [proc("sp_eliminar_catalogo", CATALOGO[d.k], d.n)],
+          srvSave: (d) => [
+            d.orig
+              ? proc("sp_modificar_servicio", d.orig, d.n, d.tip)
+              : proc("sp_registrar_servicio", d.n, d.tip),
+          ],
+          srvDel: (d) => [proc("sp_eliminar_servicio", d.n)],
+          histAdd: (d) => [
+            d.tipo === "R"
+              ? proc("sp_registrar_recorrido", ...partir(d.clave, 3), d.fh)
+              : proc("sp_registrar_paso", ...partir(d.clave, 4), d.fh),
+          ],
+          histEdit: (d) => {
+            const [tipo, clave, vieja] = JSON.parse(d.id);
+            return [
+              tipo === "R"
+                ? proc("sp_modificar_recorrido", ...partir(clave, 3), vieja, d.fh)
+                : proc("sp_modificar_paso", ...partir(clave, 4), vieja, d.fh),
+            ];
+          },
+          histDel: (d) => {
+            const [tipo, clave, vieja] = JSON.parse(d.id);
+            return [
+              tipo === "R"
+                ? proc("sp_eliminar_recorrido", ...partir(clave, 3), vieja)
+                : proc("sp_eliminar_paso", ...partir(clave, 4), vieja),
+            ];
+          },
+          resena: (d) => {
+            const ruta = d.destino.startsWith("R:") ? d.destino.slice(2) : "",
+              hito = d.destino.startsWith("H:") ? d.destino.slice(2) : "";
+            return [
+              proc(
+                "sp_registrar_evaluacion",
+                ...[d.cal || null, d.seg || null, d.op],
+                ...partir(ruta, 3),
+                ...partir(hito, 4),
+              ),
+            ];
+          },
+          incAdd: (d) => {
+            const esHito = d.tipo === "Hito";
+            return [
+              proc(
+                "sp_reportar_incidencia",
+                ...[d.det, d.res, d.narr && d.tipoInc + ": " + d.narr, d.sev.toLowerCase()],
+                ...partir(esHito ? d.clave : "", 4),
+                ...partir(esHito ? "" : d.clave, 3),
+                ...[d.ti_lat, d.ti_lon, d.tf_lat, d.tf_lon].map((x) => x ?? null),
+              ),
+            ];
+          },
+          incVerify: (d) => [proc("sp_verificar_incidencia", d.num, d.sev.toLowerCase())],
+          incReject: (d) => [proc("sp_descartar_incidencia", d.num)],
+          incExtend: (d) => {
+            const i = INCS.find((x) => x.c === String(d.num)),
+              f = new Date((i.res || TODAY) + "T12:00:00Z"),
+              motivo = "Prórroga de 7 días otorgada por " + S.actor.label;
+            f.setUTCDate(f.getUTCDate() + 7);
+            return [
+              proc(
+                "sp_prorrogar_incidencia",
+                ...[d.num, f.toISOString().slice(0, 10)],
+                i.justif ? i.justif + " · " + motivo : motivo,
+                d.sev.toLowerCase(),
+              ),
+            ];
+          },
+          incClose: (d) => [proc("sp_resolver_incidencia", d.num)],
+          credEmit: (d) => {
+            const hito = d.destino.startsWith("H:") ? d.destino.slice(2) : "",
+              serv = d.destino.startsWith("S:") ? d.destino.slice(2) : "";
+            return [
+              proc(
+                "sp_emitir_credencial",
+                ...partir(hito, 4),
+                ...partir(serv, 2),
+                d.fecha && d.hora ? d.fecha + " " + d.hora : null,
+                ...[d.ben, d.monto, d.validador],
+              ),
+            ];
+          },
+          credCancel: (d) => [proc("sp_cancelar_credencial", d.c)],
+          credRedeem: (d) => [proc("sp_canjear_credencial", d.c)],
+          expPub: (d) => {
+            const r = RUTAS.find((x) => x.k === d.ruta),
+              [h1, ...otros] = r ? r.hitos : [];
+            return [
+              proc(
+                "sp_crear_experiencia",
+                ...[d.t, d.ini, d.d, d.precio, d.cupo, d.desc, d.fin, d.code, d.comercio],
+                ...partir(d.guia, 2),
+                ...partir(d.ruta, 3),
+                ...partir(h1, 4),
+                ...[null, null],
+              ),
+              ...otros.map((h) =>
+                proc("sp_agregar_hito_experiencia", d.t, d.ini, ...partir(h, 4)),
+              ),
+            ];
+          },
+          expReserve: (d) => [
+            proc("sp_emitir_credencial_experiencia", ...partir(d.id, 2), d.fecha, d.ben),
+          ],
+          rutaSave: (d) => {
+            const [h1, h2, ...otros] = d.hitos,
+              [m1, ...modos] = d.modos,
+              ruta = [...partir(h1, 2), d.nombre];
+            return [
+              proc(
+                "sp_crear_ruta_dinamica",
+                ...[d.nombre, d.min, d.hora, null],
+                ...partir(h1, 4),
+                ...partir(h2, 4),
+                ...partir(d.via, 3),
+                ...[d.cat, m1],
+              ),
+              ...otros.map((h) => proc("sp_agregar_hito_ruta", ...ruta, ...partir(h, 4))),
+              ...modos.map((m) => proc("sp_agregar_modalidad_ruta", ...ruta, m)),
+            ];
+          },
+          perfilSave: (d) => {
+            const rol = S.actor.rol;
+            if (rol === "visitante")
+              return [
+                proc(
+                  "sp_guardar_perfil_visitante",
+                  ...[d.pn, d.sn, d.pa, d.sa, d.pais, d.tel, d.gs, d.idioma, d.pw],
+                ),
+                proc("sp_quitar_accesibilidades"),
+                ...d.acc.map((x) => proc("sp_agregar_accesibilidad", x)),
+              ];
+            if (rol === "guia")
+              return [
+                proc("sp_guardar_perfil_guia", d.acred, d.anos, d.tarifa, d.zona, d.pw),
+                proc("sp_quitar_especialidades"),
+                ...d.esp.map((x) => proc("sp_agregar_especialidad", x)),
+                ...faltan(d.idi, PERFIL.idi).map((x) => proc("sp_agregar_idioma_guia", x)),
+                ...faltan(PERFIL.idi, d.idi).map((x) => proc("sp_quitar_idioma_guia", x)),
+              ];
+            if (rol === "comercio")
+              return [
+                proc(
+                  "sp_guardar_perfil_comercio",
+                  ...[d.razon, d.cat, d.aforo, d.permiso, d.ha, d.hc, d.cuenta, d.pw],
+                ),
+              ];
+            return [
+              proc(
+                "sp_guardar_perfil_institucion",
+                ...[d.denom, d.nivel, d.decreto, d.f1, d.f2, d.f3, d.f4, d.pw],
+              ),
+            ];
+          },
+        };
+        const accion = (op, datos) => api("/api/proc", { llamadas: OPS[op](datos) });
+        // Ejecuta la acción, recarga los datos y devuelve los códigos que generó la base.
+        async function guardar(op, datos, alGuardar) {
+          const creds = CREDS.map((c) => c.c),
+            incs = INCS.map((i) => i.c);
+          await accion(op, datos);
+          if (alGuardar) alGuardar();
+          await cargar();
+          return {
+            codigo: faltan(
+              CREDS.map((c) => c.c),
+              creds,
+            )[0],
+            numero: faltan(
+              INCS.map((i) => i.c),
+              incs,
+            )[0],
+          };
         }
         // Escritura desde un botón o formulario: guarda, recarga y repinta. Devuelve la respuesta o null si falló.
         async function hacer(op, datos, okMsg, icon) {
           try {
-            const r = await accion(op, datos);
-            await cargar();
+            const r = await guardar(op, datos);
             render(false);
             if (okMsg) toast(typeof okMsg === "function" ? okMsg(r) : okMsg, icon);
             return r;
@@ -2333,9 +3011,7 @@
         // Escritura desde un modal: devuelve true si se guardó o el mensaje de error para mostrarlo en el modal.
         async function hacerModal(op, datos, okMsg, icon) {
           try {
-            const r = await accion(op, datos);
-            closeModal();
-            await cargar();
+            const r = await guardar(op, datos, closeModal);
             render(false);
             if (okMsg) toast(typeof okMsg === "function" ? okMsg(r) : okMsg, icon);
             return true;
@@ -2805,19 +3481,23 @@
           if (!estados.includes(w.estado)) w.estado = estados[0] || "";
           const muns = sortEs(uniq(HITOS.filter((h) => h.e === w.estado).map((h) => h.m)));
           if (!muns.includes(w.mun)) w.mun = muns[0] || "";
+          const vias = VIAS.filter((v) => v.e === w.estado).sort(
+            (a, b) => (b.m === w.mun) - (a.m === w.mun),
+          );
+          if (!vias.some((v) => vkey(v) === w.via)) w.via = vias[0] ? vkey(vias[0]) : "";
+          if (!CATEGORIAS.includes(w.cat)) w.cat = CATEGORIAS[0] || "";
           let body = "";
           if (w.step === 1)
             body = `<div class="grid">
-      <div class="field"><label for="w-n">Nombre de la ruta</label><input class="input" id="w-n" data-w="nombre" value="${esc(w.nombre)}" maxlength="60"></div>
+      <div class="field"><label for="w-n">Nombre de la ruta</label><input class="input" id="w-n" data-w="nombre" value="${esc(w.nombre)}"></div>
       <div class="filters"><div class="field"><label for="w-e">Estado</label><select class="select" id="w-e" data-act="wEstado">${estados.map((e) => opt(e, w.estado)).join("")}</select></div>
       <div class="field"><label for="w-m">Municipio</label><select class="select" id="w-m" data-act="wMun">${muns.map((e) => opt(e, w.mun)).join("")}</select></div></div>
       <p class="hint" style="font-size:.76rem;margin:0">La ruta se identifica por su nombre junto con el municipio y estado de origen. El primer hito debe estar en ese municipio: de él se toma el origen al guardar.</p></div>`;
           if (w.step === 2) {
             const avail = HITOS.filter((h) => h.e === w.estado);
-            body = `<p class="hint" style="margin:0 0 10px;font-size:.76rem">Hitos de ${esc(w.estado)}. Los cerrados no se pueden incluir. Elige al menos dos.</p><div class="pick-list">${avail
+            body = `<p class="hint" style="margin:0 0 10px;font-size:.76rem">Hitos de ${esc(w.estado)}. El primero que marques es el inicio de la ruta.</p><div class="pick-list">${avail
               .map((h) => {
-                const closed = h.op !== "Disponible" && h.op !== "En restauración";
-                return `<label class="pick" ${closed ? 'style="opacity:.5;cursor:not-allowed"' : ""}><input type="checkbox" data-pick="${esc(h.k)}" ${w.hitos.includes(h.k) ? "checked" : ""} ${closed ? "disabled" : ""}><span style="flex:1;min-width:0"><b style="font-size:.8rem">${esc(h.n)}</b><br><span class="muted" style="font-size:.7rem">${esc(h.p)} · ${esc(h.m)} · ${esc(h.cat.join(", "))}</span></span>${opBadge(h.op)}</label>`;
+                return `<label class="pick"><input type="checkbox" data-pick="${esc(h.k)}" ${w.hitos.includes(h.k) ? "checked" : ""}><span style="flex:1;min-width:0"><b style="font-size:.8rem">${esc(h.n)}</b><br><span class="muted" style="font-size:.7rem">${esc(h.p)} · ${esc(h.m)} · ${esc(h.cat.join(", "))}</span></span>${opBadge(h.op)}</label>`;
               })
               .join("")}</div>`;
           }
@@ -2842,6 +3522,8 @@
                   `<label class="chip"><input type="checkbox" data-modo="${esc(m)}" ${w.modos.includes(m) ? "checked" : ""}>${esc(cap1(m))}</label>`,
               )
               .join("")}</div></div>
+      <div class="filters"><div class="field"><label for="w-v">Vía por la que transcurre</label><select class="select" id="w-v" data-act="wVia">${vias.map((v) => opt(vkey(v), w.via, `${v.n} · ${v.m}`)).join("")}</select></div>
+      <div class="field"><label for="w-c">Categoría</label><select class="select" id="w-c" data-act="wCat">${CATEGORIAS.map((c) => opt(c, w.cat, cap1(c))).join("")}</select></div></div>
       <div class="filters"><div class="field"><label for="w-h">Hora de inicio</label><input class="input" type="time" id="w-h" data-w="hora" value="${w.hora}"></div>
       <div class="field"><span class="lbl">Accesibilidad</span><label class="chip" style="width:fit-content"><input type="checkbox" data-act="wAcc" ${w.accesible ? "checked" : ""}>Evitar escalinatas y desniveles</label></div></div></div>`;
           return (
@@ -2989,7 +3671,7 @@
       <div class="body"><h3>${esc(x.t)}</h3><p>${esc(x.d)}</p>
         <dl class="kv"><dt>Publica</dt><dd>${esc(x.pub)}</dd><dt>Guía</dt><dd>${esc(x.guia)}</dd><dt>Cupo máx.</dt><dd>${x.cupo} personas</dd><dt>Vigencia</dt><dd class="num">${x.ini} al ${x.fin}</dd></dl>
         <div class="price"><span><b>${usd(fin(x))}</b> <span class="muted" style="font-size:.7rem;text-decoration:line-through">${usd(x.precio)}</span></span><span class="promo">${x.code}</span></div>
-        <button class="btn btn-primary btn-block" data-reserve="${x.id}" ${vig ? "" : "disabled"}>${vig ? "Reservar" : "Vencida"}</button></div></article>`;
+        <button class="btn btn-primary btn-block" data-reserve="${x.id}">Reservar</button></div></article>`;
                 })
                 .join(
                   "",
@@ -3002,9 +3684,9 @@
           const tabs = [
             ["mis", vis ? "Mis credenciales" : "Credenciales"],
             ...(vis ? [["emitir", "Emitir pase"]] : []),
-            ["validar", "Validar en punto de control"],
+            ...(vis ? [] : [["validar", "Validar en punto de control"]]),
           ];
-          if (S.credTab === "emitir" && !vis) S.credTab = "mis";
+          if (!tabs.some((t) => t[0] === S.credTab)) S.credTab = "mis";
           let body = "";
           if (S.credTab === "mis")
             body = dataTable("creds", {
@@ -3043,13 +3725,13 @@
               ],
             });
           if (S.credTab === "emitir") {
-            const hs = HITOS.filter((h) => h.op === "Disponible");
+            const hs = HITOS;
             body = `<form class="grid" id="emit-form" novalidate style="max-width:560px">
       <div class="field"><label for="e-h">Hito o servicio reservado</label><select class="select" id="e-h"><optgroup label="Hitos">${hs.map((h) => opt("H:" + h.k, "", `${h.n} · ${h.m}`)).join("")}</optgroup><optgroup label="Servicios">${SERVS.map((s) => opt(`S:${s.rif}|${s.n}`, "", `${s.n} · ${s.com}`)).join("")}</optgroup></select></div>
-      <div class="filters"><div class="field"><label for="e-f">Fecha de visita</label><input class="input" type="date" id="e-f" min="${TODAY}" value="${TODAY}"></div>
+      <div class="filters"><div class="field"><label for="e-f">Fecha de visita</label><input class="input" type="date" id="e-f" value="${TODAY}"></div>
       <div class="field"><label for="e-hr">Hora</label><input class="input" type="time" id="e-hr" value="10:00"></div>
-      <div class="field"><label for="e-b">Beneficiarios</label><input class="input" type="number" id="e-b" min="1" max="50" value="1"></div></div>
-      <div class="filters"><div class="field"><label for="e-m">Monto abonado (Bs.)</label><input class="input" type="number" id="e-m" min="0" step="0.01" value="0"></div>
+      <div class="field"><label for="e-b">Beneficiarios</label><input class="input" type="number" id="e-b" value="1"></div></div>
+      <div class="filters"><div class="field"><label for="e-m">Monto abonado (Bs.)</label><input class="input" type="number" id="e-m" step="0.01" value="0"></div>
       <div class="field"><label for="e-v">Comercio o guía que validará la entrada</label><select class="select" id="e-v">${VALIDADORES.map((v) => opt(String(v.id), "", v.label)).join("")}</select></div></div>
       <p class="hint" style="margin:0">Al canjearla, la base comprueba que el canje caiga en el horario de visita del hito o en el de atención del comercio.</p>
       <div style="display:flex;justify-content:flex-end"><button class="btn btn-primary" type="submit">Emitir pase</button></div></form>`;
@@ -3067,7 +3749,7 @@
             : ""
         }
         <p style="margin:10px 0 0;font-weight:600" class="${r.ok ? "t-green" : "t-red"}">${r.msg}</p>
-        ${r.ok ? `<button class="btn btn-primary" style="margin-top:10px" data-act="canjear">Canjear ahora</button>` : ""}</div>`
+        ${r.ok && S.actor.val ? `<button class="btn btn-primary" style="margin-top:10px" data-act="canjear">Canjear ahora</button>` : ""}</div>`
           : ""
       }`;
           }
@@ -3106,8 +3788,8 @@
       ${S.inc.tipo === "Hito" ? "" : `<div class="filters">${coord("ti_lat", "Inicio del tramo · latitud")}${coord("ti_lon", "Inicio · longitud")}</div><div class="filters">${coord("tf_lat", "Fin del tramo · latitud")}${coord("tf_lon", "Fin · longitud")}</div>`}
       <div class="field"><label for="i-t">Tipo de incidencia</label><select class="select" id="i-t">${["Trabajos de restauración", "Falla de suministro", "Derrumbe", "Inundación", "Manifestación", "Cierre de vía", "Inseguridad"].map((o) => opt(o, "")).join("")}</select><span class="hint">Se guarda al inicio de la narrativa.</span></div>
       <div class="field"><label for="i-n">Narrativa del evento</label><textarea class="textarea" id="i-n" placeholder="Ej.: Caída de rocas en el canal de subida; se puede pasar a pie por la orilla."></textarea><span class="hint">Describe qué viste, dónde exactamente y si hay paso alterno.</span></div>
-      <div class="filters"><div class="field"><label for="i-d">Fecha y hora de detección</label><input class="input" type="datetime-local" id="i-d" value="${dt}" max="${dt}"></div>
-      <div class="field"><label for="i-r">Resolución estimada</label><input class="input" type="date" id="i-r" min="${TODAY}"></div></div>
+      <div class="filters"><div class="field"><label for="i-d">Fecha y hora de detección</label><input class="input" type="datetime-local" id="i-d" value="${dt}"></div>
+      <div class="field"><label for="i-r">Resolución estimada</label><input class="input" type="date" id="i-r"></div></div>
       <div class="field"><span class="lbl">Severidad estimada</span><div class="chips">${["Bajo", "Medio", "Crítico"].map((s) => `<label class="chip"><input type="radio" name="sev" value="${s}" ${S.inc.sev === s ? "checked" : ""}>${s}</label>`).join("")}</div></div>
       <button class="btn btn-danger btn-block" type="submit" ${puede ? "" : "disabled"}>Enviar reporte</button>
     </form>
@@ -3134,7 +3816,7 @@
           const stars = (n) =>
             `<span class="stars" aria-label="${n} de 5">${"★".repeat(n)}<span class="off">${"★".repeat(5 - n)}</span></span>`;
           const starIn = (k) =>
-            `<div class="star-input" role="radiogroup">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-star="${k}" data-v="${n}" class="${S.res[k] >= n ? "on" : ""}" aria-label="${n} estrellas" ${ver ? "" : "disabled"}>★</button>`).join("")}</div>`;
+            `<div class="star-input" role="radiogroup">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-star="${k}" data-v="${n}" class="${S.res[k] >= n ? "on" : ""}" aria-label="${n} estrellas">★</button>`).join("")}</div>`;
           return (
             head("Reseñas y seguridad", "Opiniones de visitantes que completaron el recorrido.") +
             `<div class="panel" style="margin-bottom:16px"><div class="field" style="max-width:520px"><label for="r-r">Ruta o hito</label><select class="select" id="r-r" data-act="rRuta">${opts.map(([v, l]) => opt(v, S.res.ruta, l)).join("")}</select></div></div>
@@ -3164,11 +3846,11 @@
         ],
       })}</div>
     <form class="panel grid" id="res-form" novalidate><h2 style="margin:0">Escribe tu reseña</h2>
-      ${ver ? `<span class="badge b-green" style="width:fit-content">✓ Recorrido verificado el ${fmtVer(ver)}</span>` : `<span class="badge b-red" style="width:fit-content">${S.role === "visitante" ? "Sin recorrido verificado aquí" : "Solo los visitantes publican reseñas"}</span><p class="hint" style="margin:0;font-size:.76rem">Solo puedes reseñar rutas u hitos donde se registró tu paso. Completa el recorrido para habilitar el formulario.</p>`}
+      ${ver ? `<span class="badge b-green" style="width:fit-content">✓ Recorrido verificado el ${fmtVer(ver)}</span>` : `<span class="badge b-red" style="width:fit-content">${S.role === "visitante" ? "Sin recorrido verificado aquí" : "Solo los visitantes publican reseñas"}</span><p class="hint" style="margin:0;font-size:.76rem">Solo puedes reseñar rutas u hitos donde se registró tu paso. Registra antes tu recorrido en el historial.</p>`}
       <div class="field"><span class="lbl">Calificación de la experiencia</span>${starIn("cal")}</div>
       <div class="field"><span class="lbl">Índice de seguridad percibida</span>${starIn("seg")}</div>
-      <div class="field"><label for="r-o">Tu opinión</label><textarea class="textarea" id="r-o" placeholder="¿Qué recomendarías a otros visitantes?" ${ver ? "" : "disabled"}></textarea></div>
-      <button class="btn btn-primary btn-block" type="submit" ${ver ? "" : "disabled"}>Publicar reseña</button></form>
+      <div class="field"><label for="r-o">Tu opinión</label><textarea class="textarea" id="r-o" placeholder="¿Qué recomendarías a otros visitantes?"></textarea></div>
+      <button class="btn btn-primary btn-block" type="submit" ${S.role === "visitante" ? "" : "disabled"}>Publicar reseña</button></form>
   </div>`
           );
         };
@@ -3195,11 +3877,11 @@
       ${s("gs", "Grupo sanguíneo", [["", "Sin indicar"], "O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"], P.grupo_sanguineo)}</div>
       <div class="field" style="margin-top:12px"><span class="lbl">Accesibilidad física o sensorial</span>${chips("acc", ["discapacidad auditiva", "discapacidad visual", "movilidad reducida"], P.acc)}</div>`,
             guia: () => `<div class="cols-even">${ro("Registro Turístico Nacional", P.num_registro_turistico)}${ro("Código de licencia", P.codigo_licencia)}${f("acred", "Acreditación oficial", P.acreditacion)}
-      ${f("anos", "Años de trayectoria", P.anios_trayectoria, 'type="number" min="0"')}${f("tarifa", "Tarifa horaria (Bs.)", P.tarifa, 'type="number" min="0" step="0.01"')}${f("zona", "Zona geográfica asignada", P.zona_asignada)}</div>
+      ${f("anos", "Años de trayectoria", P.anios_trayectoria, 'type="number"')}${f("tarifa", "Tarifa horaria (Bs.)", P.tarifa, 'type="number" step="0.01"')}${f("zona", "Zona geográfica asignada", P.zona_asignada)}</div>
       <div class="field" style="margin-top:12px"><span class="lbl">Especialidades</span>${chips("esp", uniq(GUIAS.flatMap((g) => g.esp).concat(P.esp || [])).sort(), P.esp)}</div>
       <div class="field" style="margin-top:12px"><span class="lbl">Idiomas</span>${chips("idi", idi, P.idi)}</div>`,
             comercio:
-              () => `<div class="cols-even">${ro("RIF", P.rif)}${f("razon", "Razón social", P.razon_social)}${f("cat", "Categoría comercial", P.categoria_comercial)}${f("aforo", "Aforo", P.aforo, 'type="number" min="1"')}
+              () => `<div class="cols-even">${ro("RIF", P.rif)}${f("razon", "Razón social", P.razon_social)}${f("cat", "Categoría comercial", P.categoria_comercial)}${f("aforo", "Aforo", P.aforo, 'type="number"')}
       ${f("permiso", "Permiso sanitario", P.permiso_sanitario)}${f("ha", "Hora de apertura", P.ha, 'type="time"')}${f("hc", "Hora de cierre", P.hc, 'type="time"')}${f("cuenta", "Cuenta bancaria institucional", P.cuenta_bancaria)}</div>`,
             ente: () => `<div class="cols-even">${ro("RIF institucional", P.rif_institucional)}${f("denom", "Denominación oficial", P.denominacion_oficial)}${s("nivel", "Nivel territorial de competencia", [["", "Sin indicar"], "nacional", "estadal", "municipal"], P.nivel_territorial)}${f("decreto", "Decreto oficial de adscripción", P.decreto_adscripcion)}
       ${f("f1", "Funcionario enlace · primer nombre", P.enlace_primer_nombre)}${f("f2", "Segundo nombre", P.enlace_segundo_nombre)}${f("f3", "Primer apellido", P.enlace_primer_apellido)}${f("f4", "Segundo apellido", P.enlace_segundo_apellido)}</div>`,
@@ -3392,7 +4074,7 @@
           );
         const nameModal = (t, label, val, fn, ok = "Guardar") =>
           openModal(
-            `<h2 id="modal-title">${t}</h2><div class="field"><label for="m-n">${label}</label><input class="input" id="m-n" autofocus value="${esc(val)}" maxlength="60"></div><p class="hint" id="m-err" style="margin:0"></p><div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn" data-act="mClose">Cancelar</button><button class="btn btn-primary" data-act="mOk">${ok}</button></div>`,
+            `<h2 id="modal-title">${t}</h2><div class="field"><label for="m-n">${label}</label><input class="input" id="m-n" autofocus value="${esc(val)}"></div><p class="hint" id="m-err" style="margin:0"></p><div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn" data-act="mClose">Cancelar</button><button class="btn btn-primary" data-act="mOk">${ok}</button></div>`,
             () => fn($("#m-n").value.trim()),
           );
         Object.assign(S, {
@@ -3598,7 +4280,7 @@
       ${isNew ? "" : `<div class="muted" style="font-size:.76rem;margin-top:-8px">${esc(d.n)} · ${esc(d.m)}, ${esc(d.e)}</div>`}
       <div class="filters"><div class="field"><label for="vf-e">Estado</label><select class="select" id="vf-e" data-act="vEstado">${estOpts.map((o) => opt(o, d.e)).join("")}</select></div>
         <div class="field"><label for="vf-m">Municipio</label><select class="select" id="vf-m">${munOpts.map((o) => opt(o, d.m)).join("")}</select></div></div>
-      <div class="field"><label for="vf-n">Nombre de la vía</label><input class="input" id="vf-n" value="${esc(d.n)}" maxlength="70"><span class="hint">La vía se localiza en un municipio: su nombre es único dentro de él.</span></div>
+      <div class="field"><label for="vf-n">Nombre de la vía</label><input class="input" id="vf-n" value="${esc(d.n)}"><span class="hint">La vía se localiza en un municipio: su nombre es único dentro de él.</span></div>
       <div class="filters"><div class="field"><label for="vf-t">Tipo de vía</label><select class="select" id="vf-t">${["avenida", "bulevar", "calle", "carretera", "línea de cable", "línea de metro", "muelle", "paseo", "sendero"].map((o) => opt(o, d.tipo, cap1(o))).join("")}</select></div>
         <div class="field"><label for="vf-te">Condición del terreno</label><select class="select" id="vf-te">${["adoquín", "asfalto", "aérea", "concreto", "empedrado", "subterráneo", "tierra"].map((o) => opt(o, d.terreno, cap1(o))).join("")}</select></div></div>
       <div class="field"><span class="lbl">Modos de recorrido permitidos</span><div class="chips">${MODS.map((m) => `<label class="chip"><input type="checkbox" data-vm="${esc(m.n)}" ${d.modos.includes(m.n) ? "checked" : ""}>${esc(m.n)}</label>`).join("")}</div><span class="hint">Del catálogo de modalidades. Marca al menos una.</span></div>
@@ -3627,7 +4309,7 @@
           const acts = (k, n, used) =>
             `<div class="dt-actions"><button class="btn btn-sm" data-act="cEdit" value="${k}|${esc(n)}">Editar</button><button class="btn btn-sm" data-act="cDel" value="${k}|${esc(n)}">Eliminar</button></div>`;
           const addForm = (k, ph) =>
-            `<form id="cat-form-${k}" class="th-row" novalidate style="flex-wrap:nowrap"><input class="input" id="cat-in-${k}" placeholder="${ph}" aria-label="${ph}" maxlength="40"><button class="btn btn-primary" type="submit">${ic("plus")}Agregar</button></form>`;
+            `<form id="cat-form-${k}" class="th-row" novalidate style="flex-wrap:nowrap"><input class="input" id="cat-in-${k}" placeholder="${ph}" aria-label="${ph}"><button class="btn btn-primary" type="submit">${ic("plus")}Agregar</button></form>`;
           return (
             head(
               "Catálogos",
@@ -3737,16 +4419,15 @@
     <form class="panel grid swap" id="srv-form" novalidate key="${esc(s.sel)}">
       <h2 style="margin:0">${isNew ? "Nuevo servicio" : "Editar servicio"}</h2>
       <div class="muted" style="font-size:.76rem;margin-top:-8px">${esc(S.actor ? S.actor.label : "")} · ${esc(S.actor ? S.actor.id[0] : "")}. Cada servicio se identifica por su nombre dentro del comercio.</div>
-      <div class="field"><label for="sf-n">Nombre del servicio</label><input class="input" id="sf-n" value="${esc(cur.n)}" maxlength="70"><span class="hint">No puede repetirse dentro de tu comercio.</span></div>
-      <div class="field"><label for="sf-t">Tipología</label><input class="input" id="sf-t" list="tips" value="${esc(cur.tip)}" maxlength="50"><datalist id="tips">${["actividad", "alojamiento", "alquiler", "entrada a recinto pagado", "gastronomía", "transporte especializado"].map((o) => `<option value="${o}">`).join("")}</datalist><span class="hint">Ej.: transporte especializado, gastronomía, entrada a recinto.</span></div>
+      <div class="field"><label for="sf-n">Nombre del servicio</label><input class="input" id="sf-n" value="${esc(cur.n)}"><span class="hint">No puede repetirse dentro de tu comercio.</span></div>
+      <div class="field"><label for="sf-t">Tipología</label><input class="input" id="sf-t" list="tips" value="${esc(cur.tip)}"><datalist id="tips">${["actividad", "alojamiento", "alquiler", "entrada a recinto pagado", "gastronomía", "transporte especializado"].map((o) => `<option value="${o}">`).join("")}</datalist><span class="hint">Ej.: transporte especializado, gastronomía, entrada a recinto.</span></div>
       ${
         isNew
           ? ""
           : `<div><h3 style="margin-top:0">Dónde se usa</h3>${cur.exps.length ? `<ul class="list">${cur.exps.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : '<p class="muted" style="margin:0;font-size:.78rem">Todavía no está integrado en ninguna experiencia.</p>'}</div>
-      <div><h3 style="margin-top:0">Credenciales de servicio</h3><p style="margin:0;font-size:.8rem" class="num">${nf(cur.em)} emitidas · ${nf(cur.can)} canjeadas · ${nf(cur.vig)} vigentes</p></div>
-      ${cur.vig ? alertBox("Servicio con credenciales vigentes", "No se puede eliminar mientras tenga credenciales por canjear.", "", "warn") : ""}`
+      <div><h3 style="margin-top:0">Credenciales de servicio</h3><p style="margin:0;font-size:.8rem" class="num">${nf(cur.em)} emitidas · ${nf(cur.can)} canjeadas · ${nf(cur.vig)} vigentes</p></div>`
       }
-      <div class="form-actions">${isNew ? "<span></span>" : `<button class="btn btn-danger" type="button" data-act="sDel" ${cur.vig ? "disabled" : ""}>Eliminar servicio</button>`}<span style="display:flex;gap:8px"><button class="btn" type="button" data-act="sCancel">Cancelar</button><button class="btn btn-primary" type="submit">Guardar</button></span></div>
+      <div class="form-actions">${isNew ? "<span></span>" : `<button class="btn btn-danger" type="button" data-act="sDel">Eliminar servicio</button>`}<span style="display:flex;gap:8px"><button class="btn" type="button" data-act="sCancel">Cancelar</button><button class="btn btn-primary" type="submit">Guardar</button></span></div>
     </form></div>`
           );
         };
@@ -3880,7 +4561,7 @@
     <form class="panel grid" id="hist-form" novalidate><h2 style="margin:0">Registrar recorrido</h2><p class="hint" style="margin:-6px 0 0">Marca una ruta que terminaste o un hito por el que pasaste.</p>
       <div class="seg">${["Ruta completada", "Paso por hito"].map((t) => `<button type="button" data-act="hTipo" value="${t}" aria-pressed="${hs.tipo === t}">${t === "Ruta completada" ? "Ruta" : "Hito"}</button>`).join("")}</div>
       <div class="field"><label for="hf-r">${hs.tipo === "Ruta completada" ? "Ruta" : "Hito"}</label><select class="select" id="hf-r">${targets.map(([v, l]) => opt(v, "", l)).join("")}</select></div>
-      <div class="filters"><div class="field"><label for="hf-f">Fecha</label><input class="input" type="date" id="hf-f" max="${TODAY}" value="${TODAY}"></div><div class="field"><label for="hf-h">Hora</label><input class="input" type="time" id="hf-h" value="15:30"></div></div>
+      <div class="filters"><div class="field"><label for="hf-f">Fecha</label><input class="input" type="date" id="hf-f" value="${TODAY}"></div><div class="field"><label for="hf-h">Hora</label><input class="input" type="time" id="hf-h" value="15:30"></div></div>
       ${alertBox("Este registro habilita tu reseña", "Solo puedes evaluar una ruta o un hito donde quedó registrado tu paso.", "", "info")}
       <button class="btn btn-primary btn-block" type="submit">Registrar</button></form>
   </div>`
@@ -4029,7 +4710,7 @@
           );
         };
 
-        /* ================= Reportes (funciones fn_rep* y vistas v_rep* de la base) ================= */
+        /* ================= Reportes (vistas vr01 a vr07 de la base) ================= */
         const stars5 = (n) =>
           `<span class="stars" aria-label="${nf(n, 1)} de 5">${"★".repeat(Math.round(n))}<span class="off">${"★".repeat(5 - Math.round(n))}</span></span>`;
         const promoVig = (x) =>
@@ -4041,15 +4722,15 @@
               t: "Afluencia de visitantes",
               by: "Institución pública",
               about:
-                "Visitas registradas a hitos y rutas, y cuántos visitantes distintos las hicieron.",
-              src: "fn_rep01_afluencia · realiza, registra, HITO, RUTA, VISITANTE.",
+                "Visitas registradas a hitos y rutas, y visitantes distintos de cada día.",
+              src: "vr01_afluencia · realiza, registra, HITO, RUTA, VISITANTE.",
               cols: [
                 { key: "tipo", label: "Tipo" },
                 { key: "h", label: "Hito o ruta", render: (r) => `<b>${esc(r.h)}</b>` },
                 { key: "m", label: "Municipio" },
                 { key: "e", label: "Estado" },
                 { key: "v", label: "Visitas", num: 1, render: (r) => nf(r.v) },
-                { key: "vd", label: "Visitantes distintos", num: 1, render: (r) => nf(r.vd) },
+                { key: "vd", label: "Visitantes por día (suma)", num: 1, render: (r) => nf(r.vd) },
               ],
               rows: D.afluencia || [],
             },
@@ -4057,7 +4738,7 @@
               t: "Estado de conservación de hitos",
               by: "Instituto del Patrimonio Cultural",
               about: "Hitos por municipio según su estado operativo e incidencias activas.",
-              src: "v_rep02_conservacion_hitos · HITO, PARROQUIA, MUNICIPIO, ESTADO, INCIDENCIA.",
+              src: "vr02_conservacion_hitos · HITO, PARROQUIA, MUNICIPIO, ESTADO, INCIDENCIA.",
               cols: [
                 { key: "e", label: "Estado" },
                 { key: "m", label: "Municipio" },
@@ -4074,7 +4755,7 @@
               t: "Demanda de servicios",
               by: "Comercio aliado",
               about: "Credenciales emitidas y canjeadas por servicio de cada comercio.",
-              src: "fn_rep03_demanda_servicios · CREDENCIAL, reserva servicio, SERVICIO, presta, COMERCIO.",
+              src: "vr03_demanda_servicios · CREDENCIAL, reserva servicio, SERVICIO, presta, COMERCIO.",
               cols: [
                 { key: "com", label: "Comercio" },
                 { key: "s", label: "Servicio", render: (r) => `<b>${esc(r.s)}</b>` },
@@ -4090,7 +4771,7 @@
               t: "Incidencias por severidad y estado",
               by: "Protección Civil",
               about: "Incidencias en hitos y tramos de vía, y su tiempo promedio de resolución.",
-              src: "fn_rep04_incidencias · INCIDENCIA, afecta hito, afecta tramo.",
+              src: "vr04_incidencias · INCIDENCIA, afecta hito, afecta tramo.",
               cols: [
                 {
                   key: "sev",
@@ -4120,7 +4801,7 @@
               t: "Desempeño y calidad de rutas",
               by: "Guía y comercio aliado",
               about: "Qué recorridos funcionan y cuáles tienen problemas de seguridad percibida.",
-              src: "v_rep05_desempeno_rutas · RUTA, FIJA, DINAMICA, EVALUACION, realiza, INCIDENCIA.",
+              src: "vr05_desempeno_rutas · RUTA, FIJA, DINAMICA, EVALUACION, realiza, INCIDENCIA.",
               cols: [
                 { key: "r", label: "Ruta", render: (r) => `<b>${esc(r.r)}</b>` },
                 { key: "o", label: "Municipio y estado de origen" },
@@ -4153,7 +4834,7 @@
               t: "Experiencias promocionales por comercio y guía",
               by: "Comercio aliado y guía",
               about: "Vigencia y condiciones de los paquetes promocionales.",
-              src: "v_rep06_experiencias · EXPERIENCIA, promueve, dirige, transcurre sobre, incluye, integra, SERVICIO, COMERCIO, GUIA, RUTA.",
+              src: "vr06_experiencias · EXPERIENCIA, promueve, dirige, transcurre sobre, incluye, integra, SERVICIO, COMERCIO, GUIA, RUTA.",
               cols: [
                 { key: "t", label: "Título", render: (r) => `<b>${esc(r.t)}</b>` },
                 { key: "ini", label: "Activación", num: 1 },
@@ -4167,7 +4848,7 @@
                 { key: "com", label: "Comercio" },
                 { key: "guia", label: "Guía" },
                 { key: "ruta", label: "Ruta" },
-                { key: "hitos", label: "Hitos incluidos" },
+                { key: "hitos", label: "Hitos incluidos", num: 1 },
                 { key: "serv", label: "Servicios integrados" },
                 { key: "precio", label: "Precio total", num: 1, render: (r) => bs(r.precio) },
                 { key: "desc", label: "% descuento", num: 1, render: (r) => nf(r.desc, 1) + " %" },
@@ -4180,7 +4861,7 @@
               by: "Institución pública y gestión de movilidad",
               about:
                 "Qué paradas pueden ofrecerse como transbordo según su estado y el de sus vías.",
-              src: "v_rep07_disponibilidad_paradas · PARADA, atiende, MODALIDAD, adyacente a, VIA, INCIDENCIA.",
+              src: "vr07_disponibilidad_paradas · PARADA, atiende, MODALIDAD, adyacente a, VIA, INCIDENCIA.",
               cols: [
                 {
                   key: "c",
@@ -4295,7 +4976,7 @@
                   s: t ? nf(t[1]) + " visitas" : "",
                   sm: 1,
                 },
-                { l: "Visitantes distintos", v: nf(sumBy(r, "vd")), s: "sumados por hito o ruta" },
+                { l: "Visitantes", v: nf(sumBy(r, "vd")), s: "distintos por día, sumados" },
               ];
             },
           },
@@ -4561,15 +5242,15 @@
         S.loginTab === "signup"
           ? S.role === "visitante"
             ? `<div class="filters"><div class="field"><label for="l-n">Primer nombre</label><input class="input" id="l-n"></div><div class="field"><label for="l-a">Primer apellido</label><input class="input" id="l-a"></div></div>
-      <div class="filters"><div class="field"><label for="l-t">Tipo de documento</label><select class="select" id="l-t">${opt("cédula de identidad", "", "Cédula de identidad")}${opt("pasaporte", "", "Pasaporte")}</select></div><div class="field"><label for="l-i">Idioma nativo</label><select class="select" id="l-i">${IDIOMAS.map((i) => opt(i.n, "español", cap1(i.n))).join("")}</select></div></div>`
+      <div class="field"><label for="l-i">Idioma nativo</label><select class="select" id="l-i">${IDIOMAS.map((i) => opt(i.n, "español", cap1(i.n))).join("")}</select></div>`
             : `<p class="hint" style="margin:0">Aquí solo se registran visitantes. Las cuentas de guías, comercios y entes públicos se cargan en la base.</p>`
           : ""
       }
+      ${S.role === "visitante" ? `<div class="field"><label for="l-t">Tipo de documento</label><select class="select" id="l-t">${opt("cédula de identidad", "", "Cédula de identidad")}${opt("pasaporte", "", "Pasaporte")}</select></div>` : ""}
       <div class="field"><label for="l-id">${r.id}</label><input class="input" id="l-id" placeholder="${r.ph}" autocomplete="username"><span class="hint">Tu identificador oficial es tu usuario</span></div>
       <div class="field"><label for="l-pw">Contraseña</label><input class="input" type="password" id="l-pw" autocomplete="${S.loginTab === "login" ? "current" : "new"}-password" placeholder="••••••••"></div>
       <div style="display:flex;justify-content:flex-end;font-size:.76rem"><button type="button" class="btn-ghost" style="border:0;background:none;color:var(--blue-text);text-decoration:underline;cursor:pointer;font-size:.76rem" data-act="forgot">Olvidé mi contraseña</button></div>
       <button class="btn btn-primary btn-block" type="submit" style="padding:11px">${S.loginTab === "login" ? "Entrar" : "Crear cuenta y entrar"}</button>
-      ${S.loginTab === "login" ? `<button type="button" class="btn btn-block" data-act="demo" value="${S.role}">Entrar con la primera cuenta de prueba</button><p class="hint" style="text-align:center;margin:0">Solo para desarrollo local: las contraseñas de los datos de prueba están cifradas y no se conocen.</p>` : ""}
     </form></section></div>`;
         }
         function shellHTML() {
@@ -4622,7 +5303,7 @@
           const fid = ae && ae.id;
           const selStart = ae && "selectionStart" in ae ? ae.selectionStart : null;
           const main = $("#main");
-          main.innerHTML = `<div>${SCREENS[S.route]()}<p class="footer-note">Preview de interfaz · RutasVenezuela · Sistemas de Bases de Datos (UCAB) · datos leídos de la base PostgreSQL.</p></div>`;
+          main.innerHTML = `<div>${SCREENS[S.route]()}<p class="footer-note">RutasVenezuela · Sistemas de Bases de Datos (UCAB) · datos leídos de la base PostgreSQL.</p></div>`;
           if (fid && !animate) {
             const el = document.getElementById(fid);
             if (el && el !== document.body) {
@@ -4693,6 +5374,12 @@
             S.wiz.hitos = [];
             render(false);
           },
+          wVia: (v) => {
+            S.wiz.via = v;
+          },
+          wCat: (v) => {
+            S.wiz.cat = v;
+          },
           wAcc: (v, el) => {
             S.wiz.accesible = el.checked;
           },
@@ -4701,15 +5388,6 @@
             render(false);
           },
           wNext: () => {
-            if (S.wiz.step === 1 && !S.wiz.nombre.trim()) {
-              toast("Ponle un nombre a la ruta para continuar.", "alert");
-              $("#w-n")?.setAttribute("aria-invalid", "true");
-              return;
-            }
-            if (S.wiz.step === 2 && S.wiz.hitos.length < 2) {
-              toast("Elige al menos dos hitos.", "alert");
-              return;
-            }
             S.wiz.step = Math.min(4, S.wiz.step + 1);
             render(false);
           },
@@ -4717,14 +5395,6 @@
             const w = S.wiz;
             if (S.role !== "visitante")
               return toast("Las rutas dinámicas las crean los visitantes.", "lock");
-            if (!w.modos.length) {
-              toast("Elige al menos un medio de transporte.", "alert");
-              return;
-            }
-            if (w.hitos.length < 2) {
-              toast("Una ruta necesita al menos dos hitos.", "alert");
-              return;
-            }
             const c = wizCalc();
             const r = await hacer(
               "rutaSave",
@@ -4734,6 +5404,8 @@
                 modos: w.modos,
                 hora: w.hora,
                 min: Math.round(c.min),
+                via: w.via,
+                cat: w.cat,
               },
               `Ruta <b>${esc(w.nombre)}</b> guardada: ${c.pts.length} hitos, ${fmtDist(c.dist)}.`,
             );
@@ -4772,24 +5444,20 @@
                 ? `<div class="field"><label for="m-g">Guía que la dirige</label><select class="select" id="m-g">${(ACTORES.guia || []).map((a) => opt(a.id.join("|"), "", a.label)).join("")}</select></div>`
                 : `<div class="field"><label for="m-co">Comercio que la promueve</label><select class="select" id="m-co">${(ACTORES.comercio || []).map((a) => opt(a.id[0], "", a.label)).join("")}</select></div>`;
             openModal(
-              `<h2 id="modal-title">Publicar experiencia</h2><div class="field"><label for="m-t">Título</label><input class="input" id="m-t" autofocus maxlength="100" placeholder="Ej.: Ruta del café en Sanare"></div>
+              `<h2 id="modal-title">Publicar experiencia</h2><div class="field"><label for="m-t">Título</label><input class="input" id="m-t" autofocus placeholder="Ej.: Ruta del café en Sanare"></div>
       <div class="field"><label for="m-ds">Descripción</label><textarea class="textarea" id="m-ds"></textarea></div>
       <div class="field"><label for="m-r">Ruta sobre la que transcurre</label><select class="select" id="m-r">${RUTAS.map((r) => opt(r.k, "", `${r.n} · ${r.o}`)).join("")}</select><span class="hint">La experiencia incluye los hitos de esa ruta.</span></div>
       ${otro}
       <div class="filters"><div class="field"><label for="m-a">Fecha de activación</label><input class="input" type="date" id="m-a" value="${TODAY}"></div><div class="field"><label for="m-v">Fecha de vencimiento</label><input class="input" type="date" id="m-v"></div></div>
-      <div class="filters"><div class="field"><label for="m-c">Cupo máximo</label><input class="input" type="number" id="m-c" min="1" value="10"></div><div class="field"><label for="m-p">Precio total (Bs.)</label><input class="input" type="number" id="m-p" min="0" step="0.01" value="1500"></div><div class="field"><label for="m-d">Descuento %</label><input class="input" type="number" id="m-d" min="0" max="100" value="10"></div><div class="field"><label for="m-k">Código promocional</label><input class="input" id="m-k" maxlength="30"></div></div>
+      <div class="filters"><div class="field"><label for="m-c">Cupo máximo</label><input class="input" type="number" id="m-c" value="10"></div><div class="field"><label for="m-p">Precio total (Bs.)</label><input class="input" type="number" id="m-p" step="0.01" value="1500"></div><div class="field"><label for="m-d">Descuento %</label><input class="input" type="number" id="m-d" value="10"></div><div class="field"><label for="m-k">Código promocional</label><input class="input" id="m-k"></div></div>
       <p class="hint" id="m-err" style="margin:0"></p><div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn" data-act="mClose">Cancelar</button><button class="btn btn-primary" data-act="mOk">Publicar</button></div>`,
               () => {
                 const t = $("#m-t").value.trim(),
                   a = $("#m-a").value,
                   v = $("#m-v").value,
-                  c = +$("#m-c").value,
+                  c = $("#m-c").value,
                   p = $("#m-p").value,
                   d = $("#m-d").value;
-                if (!t) return "Escribe un título.";
-                if (!v || v <= a)
-                  return "La fecha de vencimiento debe ser posterior a la de activación.";
-                if (!(c >= 1)) return "El cupo mínimo es de una persona.";
                 return hacerModal(
                   "expPub",
                   {
@@ -4814,10 +5482,11 @@
             const code = S.valResult?.cred?.c;
             if (!code) return;
             try {
-              const r = await accion("credRedeem", { c: code });
+              await accion("credRedeem", { c: code });
+              const [r] = await vista("vc07_credencial", { codigo_verificacion: code });
               S.valResult = {
                 ok: false,
-                cred: r.cred,
+                cred: credencial(r),
                 msg: "Canje registrado. Un segundo intento será rechazado.",
               };
               await cargar();
@@ -4879,8 +5548,8 @@
             S.obsScope = v;
             render(false);
           },
-          demo: (rol) => entrar("demo", { rol }),
-          logout: () => {
+          logout: async () => {
+            await api("/api/logout", {}).catch(() => {});
             S.logged = false;
             S.actor = null;
             persist();
@@ -4953,9 +5622,9 @@
               lbl = terrLbl[k];
             const extra =
               k === "e"
-                ? `<div class="field"><label for="m-m">Primer municipio</label><input class="input" id="m-m" maxlength="60"></div><div class="field"><label for="m-p">Primera parroquia de ese municipio</label><input class="input" id="m-p" maxlength="60"></div>`
+                ? `<div class="field"><label for="m-m">Primer municipio</label><input class="input" id="m-m"></div><div class="field"><label for="m-p">Primera parroquia de ese municipio</label><input class="input" id="m-p"></div>`
                 : k === "m"
-                  ? `<div class="field"><label for="m-p">Primera parroquia</label><input class="input" id="m-p" maxlength="60"></div>`
+                  ? `<div class="field"><label for="m-p">Primera parroquia</label><input class="input" id="m-p"></div>`
                   : "";
             const nota =
               k === "e"
@@ -4964,12 +5633,11 @@
                   ? "Todo municipio tiene al menos una parroquia."
                   : "";
             openModal(
-              `<h2 id="modal-title">Agregar ${lbl}</h2><div class="field"><label for="m-n">Nombre del ${lbl}</label><input class="input" id="m-n" autofocus maxlength="60"></div>${extra}<p class="hint" id="m-err" style="margin:0">${nota}</p><div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn" data-act="mClose">Cancelar</button><button class="btn btn-primary" data-act="mOk">Agregar</button></div>`,
+              `<h2 id="modal-title">Agregar ${lbl}</h2><div class="field"><label for="m-n">Nombre del ${lbl}</label><input class="input" id="m-n" autofocus></div>${extra}<p class="hint" id="m-err" style="margin:0">${nota}</p><div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn" data-act="mClose">Cancelar</button><button class="btn btn-primary" data-act="mOk">Agregar</button></div>`,
               () => {
                 const n = $("#m-n").value.trim(),
                   m = $("#m-m") ? $("#m-m").value.trim() : "",
                   p = $("#m-p") ? $("#m-p").value.trim() : "";
-                if (!n) return "Escribe un nombre.";
                 const datos =
                   k === "e"
                     ? { k, e: n, m, p }
@@ -4992,7 +5660,6 @@
               t = S.terr,
               lbl = terrLbl[k];
             nameModal("Editar " + lbl, "Nombre del " + lbl, n, (nn) => {
-              if (!nn) return "Escribe un nombre.";
               if (nn === n) return true;
               return hacerModal(
                 "terrRename",
@@ -5080,7 +5747,6 @@
           cEdit: (v) => {
             const [k, n] = v.split("|");
             nameModal("Editar " + (k === "m" ? "modalidad" : "idioma"), "Nombre", n, (nn) => {
-              if (!nn) return "Escribe un nombre.";
               if (nn === n) return true;
               return hacerModal(
                 "catRename",
@@ -5110,7 +5776,7 @@
           },
           sDel: () => {
             const s = SERVS.find((x) => x.n === S.srv.sel);
-            if (!s || s.vig) return;
+            if (!s) return;
             mdl("Eliminar servicio", `Se eliminará «${esc(s.n)}».`, "Eliminar", () =>
               hacerModal("srvDel", { n: s.n }, `Servicio <b>${esc(s.n)}</b> eliminado.`, "x").then(
                 despues(() => {
@@ -5134,14 +5800,12 @@
             if (!r) return;
             openModal(
               `<h2 id="modal-title">Corregir registro</h2><p class="muted" style="margin:0;font-size:.8rem">${esc(r.ref)} · ${esc(r.tipo)}</p>
-      <div class="filters"><div class="field"><label for="m-f">Fecha</label><input class="input" type="date" id="m-f" max="${TODAY}" value="${r.fh.slice(0, 10)}" autofocus></div><div class="field"><label for="m-h">Hora</label><input class="input" type="time" id="m-h" value="${r.fh.slice(11, 16)}"></div></div>
+      <div class="filters"><div class="field"><label for="m-f">Fecha</label><input class="input" type="date" id="m-f" value="${r.fh.slice(0, 10)}" autofocus></div><div class="field"><label for="m-h">Hora</label><input class="input" type="time" id="m-h" value="${r.fh.slice(11, 16)}"></div></div>
       <p class="hint" id="m-err" style="margin:0"></p><div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn" data-act="mClose">Cancelar</button><button class="btn btn-primary" data-act="mOk">Guardar</button></div>`,
               () => {
                 const f = $("#m-f").value,
                   h = $("#m-h").value;
-                if (!f || !h) return "Indica fecha y hora.";
-                if (f > TODAY) return "La fecha no puede ser posterior a hoy.";
-                return hacerModal("histEdit", { id, fh: f + " " + h }, "Registro corregido.");
+                return hacerModal("histEdit", { id, fh: f && h ? f + " " + h : "" }, "Registro corregido.");
               },
             );
           },
@@ -5176,13 +5840,14 @@
               "Nombre de tu ruta",
               r.n + " (mi versión)",
               (n) => {
-                if (!n) return "Escribe un nombre.";
                 return hacerModal(
                   "rutaSave",
                   {
                     nombre: n,
                     hitos: r.hitos,
                     modos: r.modos.length ? r.modos : MODS.slice(0, 1).map((m) => m.n),
+                    via: r.viasK[0],
+                    cat: r.cats[0],
                     hora: r.ini !== "—" ? r.ini : "",
                     min: Math.round(r.dur * 60),
                   },
@@ -5289,9 +5954,6 @@
             readVia();
             const d = S.via.d,
               isNew = S.via.sel === "new";
-            if (!d.n.trim()) return toast("Escribe el nombre de la vía.", "alert");
-            if (!d.m) return toast("Elige el municipio donde se localiza.", "alert");
-            if (!d.modos.length) return toast("Marca al menos un modo de recorrido.", "alert");
             const n = d.n.trim();
             hacer(
               "viaSave",
@@ -5320,8 +5982,6 @@
             const n = $("#sf-n").value.trim(),
               tip = $("#sf-t").value.trim(),
               isNew = S.srv.sel === "new";
-            if (!n) return toast("Escribe el nombre del servicio.", "alert");
-            if (!tip) return toast("Indica la tipología del servicio.", "alert");
             hacer(
               "srvSave",
               { n, tip, orig: isNew ? "" : S.srv.sel },
@@ -5339,12 +5999,9 @@
               fe = $("#hf-f").value,
               h = $("#hf-h").value,
               ruta = S.hist.tipo === "Ruta completada";
-            if (!v) return toast("Elige la ruta o el hito.", "alert");
-            if (!fe || !h) return toast("Indica fecha y hora del recorrido.", "alert");
-            if (fe > TODAY) return toast("La fecha no puede ser posterior a hoy.", "alert");
             hacer(
               "histAdd",
-              { tipo: ruta ? "R" : "H", clave: v, fh: fe + " " + h },
+              { tipo: ruta ? "R" : "H", clave: v, fh: fe && h ? fe + " " + h : "" },
               "Registrado. Ya puedes reseñarlo.",
             ).then((r) => {
               if (r && T.hist) {
@@ -5358,10 +6015,6 @@
             const k = f.id.slice(-1),
               inp = $("#cat-in-" + k),
               n = inp.value.trim();
-            if (!n) {
-              inp.setAttribute("aria-invalid", "true");
-              return toast("Escribe un nombre para agregarlo.", "alert");
-            }
             hacer("catAdd", { k, n }, `<b>${esc(n)}</b> agregado al catálogo.`);
           }
         });
@@ -5413,11 +6066,6 @@
           }
           if (d.step) {
             const n = +d.step;
-            if (n > 1 && !S.wiz.nombre.trim()) return;
-            if (n > 2 && !S.wiz.hitos.length) {
-              toast("Elige al menos un hito.", "alert");
-              return;
-            }
             S.wiz.step = n;
             return render(false);
           }
@@ -5438,15 +6086,12 @@
               f0 = x.ini > TODAY ? x.ini : TODAY;
             openModal(
               `<h2 id="modal-title">${esc(x.t)}</h2><p class="muted" style="margin:0;font-size:.8rem">${esc(x.pub)} · guía ${esc(x.guia)}</p>
-      <div class="filters"><div class="field"><label for="m-b">Beneficiarios</label><input class="input" type="number" id="m-b" min="1" max="${x.cupo}" value="1" autofocus data-live="mtotal" data-price="${fin}"></div><div class="field"><label for="m-f">Fecha</label><input class="input" type="date" id="m-f" min="${f0}" max="${x.fin}" value="${f0}"></div></div>
+      <div class="filters"><div class="field"><label for="m-b">Beneficiarios</label><input class="input" type="number" id="m-b" value="1" autofocus data-live="mtotal" data-price="${fin}"></div><div class="field"><label for="m-f">Fecha</label><input class="input" type="date" id="m-f" value="${f0}"></div></div>
       <p style="margin:0">Total: <b class="num" id="m-total">${usd(fin)}</b> <span class="muted" style="font-size:.74rem">con código ${esc(x.code)}</span></p><p class="hint" id="m-err" style="margin:0">Cupo máximo: ${x.cupo} personas. Se emite una credencial para el primer hito de la experiencia.</p>
       <div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn" data-act="mClose">Cancelar</button><button class="btn btn-primary" data-act="mOk">Confirmar reserva</button></div>`,
               () => {
-                const b = +$("#m-b").value,
+                const b = $("#m-b").value,
                   f = $("#m-f").value;
-                if (!(b >= 1 && b <= x.cupo)) return `Indica entre 1 y ${x.cupo} beneficiarios.`;
-                if (!f || f < TODAY || f > x.fin)
-                  return "La fecha debe estar dentro de la vigencia.";
                 return hacerModal(
                   "expReserve",
                   { id: x.id, ben: b, fecha: f },
@@ -5607,26 +6252,15 @@
           const f = e.target;
           if (f.id === "login-form") {
             const id = $("#l-id"),
-              pw = $("#l-pw");
-            let ok = true;
-            if (!id.value.trim()) {
-              id.setAttribute("aria-invalid", "true");
-              ok = false;
-            }
-            if (!pw.value) {
-              pw.setAttribute("aria-invalid", "true");
-              ok = false;
-            }
-            if (!ok) {
-              toast("Completa tu identificador y la contraseña.", "alert");
-              return;
-            }
+              pw = $("#l-pw"),
+              // El visitante se identifica con su tipo y su número de documento.
+              identificador = unir($("#l-t")?.value, id.value.trim());
             if (S.loginTab === "signup") {
               if (S.role !== "visitante") {
                 toast("Desde aquí solo se registran visitantes.", "alert");
                 return;
               }
-              entrar("registrarVisitante", {
+              entrar(identificador, pw.value, {
                 tipo: $("#l-t").value,
                 num: id.value.trim(),
                 pw: pw.value,
@@ -5634,35 +6268,15 @@
                 apellido: $("#l-a").value.trim(),
                 idioma: $("#l-i").value,
               });
-            } else entrar("login", { rol: S.role, id: id.value.trim(), pw: pw.value });
+            } else entrar(identificador, pw.value);
             return;
           }
           if (f.id === "emit-form") {
             const destino = $("#e-h").value,
               fecha = $("#e-f").value,
               hr = $("#e-hr").value,
-              b = +$("#e-b").value,
+              b = $("#e-b").value,
               val = $("#e-v").value;
-            if (!destino) {
-              toast("Elige el hito o servicio que reservas.", "alert");
-              return;
-            }
-            if (!fecha || fecha < TODAY) {
-              toast("Elige una fecha de visita desde hoy.", "alert");
-              return;
-            }
-            if (!hr) {
-              toast("Indica la hora de la visita.", "alert");
-              return;
-            }
-            if (!(b >= 1)) {
-              toast("Debe haber al menos un beneficiario.", "alert");
-              return;
-            }
-            if (!val) {
-              toast("Elige el comercio o guía que validará la entrada.", "alert");
-              return;
-            }
             hacer(
               "credEmit",
               { destino, fecha, hora: hr, ben: b, validador: val, monto: $("#e-m").value },
@@ -5680,9 +6294,9 @@
             const code = $("#v-c").value.trim().toUpperCase();
             S.valCode = code;
             if (!code) return;
-            accion("credValidate", { c: code })
-              .then((r) => {
-                const c = r.cred;
+            vista("vc07_credencial", { codigo_verificacion: code })
+              .then(([r]) => {
+                const c = r && credencial(r);
                 if (!c)
                   S.valResult = {
                     ok: false,
@@ -5716,20 +6330,6 @@
             const n = $("#i-n"),
               det = $("#i-d").value,
               res = $("#i-r").value;
-            if (!n.value.trim()) {
-              n.setAttribute("aria-invalid", "true");
-              toast("Describe el evento para que el funcionario pueda verificarlo.", "alert");
-              return;
-            }
-            if (!det) {
-              toast("Indica la fecha y hora de detección.", "alert");
-              return;
-            }
-            if (!res || res < det.slice(0, 10)) {
-              $("#i-r").setAttribute("aria-invalid", "true");
-              toast("La resolución estimada debe ser posterior a la detección.", "alert");
-              return;
-            }
             const datos = {
               tipo: S.inc.tipo,
               clave: $("#i-a").value,
@@ -5741,14 +6341,9 @@
             };
             if (S.inc.tipo !== "Hito") {
               for (const k of ["ti_lat", "ti_lon", "tf_lat", "tf_lon"]) {
-                const v = $("#i-" + k)
+                datos[k] = $("#i-" + k)
                   .value.trim()
                   .replace(",", ".");
-                if (v === "" || isNaN(+v)) {
-                  toast("Indica las coordenadas de inicio y fin del tramo.", "alert");
-                  return;
-                }
-                datos[k] = +v;
               }
             }
             hacer(
@@ -5762,15 +6357,6 @@
           }
           if (f.id === "res-form") {
             const o = $("#r-o");
-            if (!S.res.cal || !S.res.seg) {
-              toast("Asigna estrellas a la experiencia y a la seguridad.", "alert");
-              return;
-            }
-            if (!o.value.trim()) {
-              o.setAttribute("aria-invalid", "true");
-              toast("Escribe tu opinión.", "alert");
-              return;
-            }
             hacer(
               "resena",
               { destino: S.res.ruta, cal: S.res.cal, seg: S.res.seg, op: o.value.trim() },
@@ -5795,9 +6381,7 @@
                 datos[k] = [...f.querySelectorAll(`[data-pfm="${k}"]:checked`)].map((x) => x.value);
             });
             accion("perfilSave", datos)
-              .then(async (r) => {
-                S.actor = r.actor;
-                persist();
+              .then(async () => {
                 await cargar();
                 rerenderShell();
                 toast("Perfil guardado.");
@@ -5806,19 +6390,18 @@
             return;
           }
         });
-        async function entrar(op, datos) {
+        async function entrar(identificador, contrasena, registro) {
           try {
-            const r = await accion(op, datos);
-            S.actor = r.actor;
-            S.role = r.actor.rol;
-            S.logged = true;
-            persist();
+            if (registro) await accion("registrarVisitante", registro);
+            await api("/api/login", { rol: S.role, identificador, contrasena });
+            S.actor = { rol: S.role };
             await cargar();
+            S.logged = true;
             if (isLocked(S.route)) S.route = "hitos";
             $("#root").innerHTML = "";
             rerenderShell();
             toast(
-              `Sesión iniciada: <b>${esc(r.actor.label)}</b> (${ROLES[r.actor.rol].label}).`,
+              `Sesión iniciada: <b>${esc(S.actor.label)}</b> (${ROLES[S.role].label}).`,
               "user",
             );
           } catch (e) {
@@ -5842,7 +6425,7 @@
           })
           .catch((err) => {
             $("#root").innerHTML =
-              `<div class="empty" style="padding:48px"><b>No se pudo conectar con la base de datos.</b><br>${esc(err.message)}<br><span class="hint">Revisa DATABASE_URL en web/.env.local y que PostgreSQL esté encendido (npm run db:check).</span></div>`;
+              `<div class="empty" style="padding:48px"><b>No se pudo conectar con la base de datos.</b><br>${esc(err.message)}<br><span class="hint">Revisa DATABASE_URL en web/.env y que PostgreSQL esté encendido (npm run db:check).</span></div>`;
           });
       })();
     </script>
