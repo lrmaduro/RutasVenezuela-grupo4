@@ -140,15 +140,18 @@ GRANT EXECUTE ON FUNCTION fn_distancia_km, fn_minutos_traslado
 
 -- Reportes: la institución, el rol de reportes y la aplicación.
 GRANT SELECT
-   ON vr01_afluencia, vr02_conservacion_hitos, vr03_demanda_servicios
+   ON vr01_afluencia, vr02_conservacion_hitos, vr03_demanda_servicios, vr04_incidencias,
+      vr05_desempeno_rutas, vr06_experiencias, vr07_disponibilidad_paradas
    TO rol_administrador, rol_institucion, rol_reportes, rol_app;
 
--- Funciones que usan las vistas y las consultas «Uso» de los reportes, y la que
--- verifica si una parada está habilitada para transbordo.
+-- Funciones que usan las vistas y las consultas «Uso» de los reportes. La cuenta de
+-- reportes lee además las paradas de cada ruta, que son un parámetro de vr07.
 GRANT EXECUTE
    ON FUNCTION fn_dia_semana, fn_dia_mayor_afluencia, fn_categorias_hito, fn_eventos_afectados, fn_rutas_hito,
-      fn_rutas_servicio, fn_parada_habilitada
+      fn_rutas_servicio, fn_dias_abiertos, fn_vigencia, fn_hitos_experiencia, fn_servicios_experiencia,
+      fn_parada_habilitada
    TO rol_institucion, rol_reportes, rol_app;
+GRANT SELECT ON va_ruta_parada TO rol_reportes;
 
 -- Validación de credenciales: quienes las canjean y la aplicación.
 GRANT SELECT ON vc07_credencial TO rol_administrador, rol_comercio, rol_guia, rol_app;
@@ -158,7 +161,7 @@ GRANT EXECUTE ON FUNCTION fn_validar_credencial TO rol_comercio, rol_guia, rol_a
 -- con la sesión iniciada.
 GRANT SELECT
    ON va_sesion, va_perfil_visitante, va_perfil_accesibilidad, va_perfil_comercio, va_perfil_institucion,
-      va_historial, va_credencial
+      va_mis_rutas, va_historial, va_credencial
    TO rol_app;
 
 -- -----------------------------------------------------------------------------

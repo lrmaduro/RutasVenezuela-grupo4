@@ -116,6 +116,7 @@ END $$;
 -- unos 111 km y, a la latitud de Venezuela (0° a 12° N), un grado de longitud
 -- mide unos 109 km (111 × cos 10°). Para distancias cortas (paradas, comercios
 -- y anclajes cercanos) el error es menor que el 2 %.
+-- RR-05: rechaza las coordenadas fuera de rango.
 -- Autor: Mauricio
 CREATE OR REPLACE FUNCTION fn_distancia_km(p_lat1 NUMERIC, p_lon1 NUMERIC, p_lat2 NUMERIC, p_lon2 NUMERIC)
 RETURNS NUMERIC LANGUAGE plpgsql AS $$
@@ -123,6 +124,12 @@ DECLARE
     v_norte NUMERIC;
     v_este  NUMERIC;
 BEGIN
+    IF p_lat1 < -90 OR p_lat1 > 90 OR p_lat2 < -90 OR p_lat2 > 90 THEN
+        RAISE EXCEPTION 'RR-05: la latitud debe estar entre -90 y 90';
+    END IF;
+    IF p_lon1 < -180 OR p_lon1 > 180 OR p_lon2 < -180 OR p_lon2 > 180 THEN
+        RAISE EXCEPTION 'RR-05: la longitud debe estar entre -180 y 180';
+    END IF;
     v_norte := (p_lat2 - p_lat1) * 111;
     v_este  := (p_lon2 - p_lon1) * 109;
     RETURN SQRT(v_norte * v_norte + v_este * v_este);   -- excepción: SQRT para la distancia
@@ -490,38 +497,28 @@ END $$;
 CREATE TRIGGER trg_parada_modificar BEFORE UPDATE ON parada
     FOR EACH ROW EXECUTE FUNCTION fn_t_parada_modificar();
 
--- RR-14 y RR-15 al cerrar una vía: no puede dejar una parada activa sin vía
--- habilitada ni cerrar la vía que una ruta comparte con una de sus paradas.
+-- RR-14 y RR-15 al cerrar una vía: el cierre se permite y las paradas activas que
+-- se quedan sin ninguna vía habilitada pasan a «en mantenimiento» (RR-14). Si la
+-- parada y una ruta comparten la vía cerrada, vc06_paradas_ruta deja de ofrecerla
+-- como transbordo (RR-15). Al reabrir la vía, la parada se reactiva a mano.
 -- Autor: Carlota
-CREATE OR REPLACE FUNCTION fn_t_via_modificar() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION fn_t_via_cerrar() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF NEW.estado_habilitacion <> 'habilitada' AND OLD.estado_habilitacion = 'habilitada' THEN
-        IF EXISTS (SELECT 1 FROM adyacente_a a
-                     JOIN parada p ON p.codigo_terminal = a.codigo_terminal
-                    WHERE a.via_estado = OLD.nombre_estado AND a.via_municipio = OLD.nombre_municipio
-                      AND a.via_nombre = OLD.nombre AND p.estado_operativo = 'activa'
-                      AND NOT EXISTS (SELECT 1 FROM adyacente_a b
-                                        JOIN via w ON w.nombre_estado = b.via_estado AND w.nombre_municipio = b.via_municipio
-                                                  AND w.nombre = b.via_nombre
-                                       WHERE b.codigo_terminal = a.codigo_terminal AND w.estado_habilitacion = 'habilitada'
-                                         AND NOT (w.nombre_estado = OLD.nombre_estado AND w.nombre_municipio = OLD.nombre_municipio
-                                                  AND w.nombre = OLD.nombre))) THEN
-            RAISE EXCEPTION 'RR-14: cerrar la vía % deja una parada activa sin vía habilitada', OLD.nombre;
-        END IF;
-        IF EXISTS (SELECT 1 FROM adyacente_a a
-                     JOIN incluye_parada ip ON ip.codigo_terminal = a.codigo_terminal
-                     JOIN transcurrido t ON t.ruta_estado = ip.ruta_estado AND t.ruta_municipio = ip.ruta_municipio
-                                        AND t.ruta_nombre = ip.ruta_nombre AND t.via_estado = a.via_estado
-                                        AND t.via_municipio = a.via_municipio AND t.via_nombre = a.via_nombre
-                    WHERE a.via_estado = OLD.nombre_estado AND a.via_municipio = OLD.nombre_municipio
-                      AND a.via_nombre = OLD.nombre) THEN
-            RAISE EXCEPTION 'RR-15: la vía % es la vía compartida de una parada de transbordo; no se puede cerrar', OLD.nombre;
-        END IF;
+    IF NEW.estado_habilitacion = 'cierre total por mantenimiento' AND OLD.estado_habilitacion = 'habilitada' THEN
+        UPDATE parada SET estado_operativo = 'en mantenimiento'
+         WHERE estado_operativo = 'activa'
+           AND codigo_terminal IN (SELECT codigo_terminal FROM adyacente_a
+                                    WHERE via_estado = NEW.nombre_estado AND via_municipio = NEW.nombre_municipio
+                                      AND via_nombre = NEW.nombre)
+           AND NOT EXISTS (SELECT 1 FROM adyacente_a a
+                             JOIN via v ON v.nombre_estado = a.via_estado AND v.nombre_municipio = a.via_municipio
+                                       AND v.nombre = a.via_nombre
+                            WHERE a.codigo_terminal = parada.codigo_terminal AND v.estado_habilitacion = 'habilitada');
     END IF;
     RETURN NEW;
 END $$;
-CREATE TRIGGER trg_via_modificar BEFORE UPDATE ON via
-    FOR EACH ROW EXECUTE FUNCTION fn_t_via_modificar();
+CREATE TRIGGER trg_via_cerrar AFTER UPDATE ON via
+    FOR EACH ROW EXECUTE FUNCTION fn_t_via_cerrar();
 
 -- RR-12: la vía se registra con su primera modalidad.
 -- Autor: Carlota
@@ -596,6 +593,9 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
     v_habilitacion via.estado_habilitacion%TYPE;
 BEGIN
+    IF p_via_nombre IS NULL THEN
+        RAISE EXCEPTION 'RR-13: la parada % debe ser adyacente a al menos una vía', p_codigo;
+    END IF;
     INSERT INTO parada (codigo_terminal, nombre, tarifa_basica, adecuacion_discapacidad, latitud, longitud, elevacion,
                         hora_apertura, hora_cierre, estado_operativo, nombre_modalidad)
     VALUES (p_codigo, p_nombre, p_tarifa, p_discapacidad, p_latitud, p_longitud, p_elevacion,
@@ -922,6 +922,9 @@ CREATE OR REPLACE PROCEDURE sp_insertar_ruta(p_nombre VARCHAR, p_duracion SMALLI
                                              p_categoria VARCHAR)
 LANGUAGE plpgsql AS $$
 BEGIN
+    IF p_h1_nombre IS NULL OR p_h2_nombre IS NULL THEN
+        RAISE EXCEPTION 'RR-22: la ruta debe tener al menos dos hitos';
+    END IF;
     INSERT INTO ruta (nombre_estado, nombre_municipio, nombre, duracion_estimada, mejor_horario_inicio, nivel_dificultad)
     VALUES (p_h1_estado, p_h1_municipio, p_nombre, p_duracion, p_horario, p_dificultad);
     INSERT INTO incluye_hito (ruta_estado, ruta_municipio, ruta_nombre, hito_estado, hito_municipio, hito_parroquia, hito_nombre, orden)
@@ -1724,6 +1727,9 @@ BEGIN
         RAISE EXCEPTION 'La credencial % la valida otro aliado', p_codigo;
     ELSIF v_cred.estado <> 'emitido' THEN
         RAISE EXCEPTION 'La credencial % no se puede canjear: está %', p_codigo, v_cred.estado;
+    ELSIF v_cred.fecha_hora_visita IS NULL
+       OR CAST(v_cred.fecha_hora_visita AS DATE) <> CURRENT_DATE THEN   -- excepción: CAST y CURRENT_DATE para comparar con hoy
+        RAISE EXCEPTION 'La credencial % solo se canjea el día de su visita (%)', p_codigo, v_cred.fecha_hora_visita;
     END IF;
     UPDATE credencial SET estado = 'canjeado', fecha_hora_canje = CURRENT_TIMESTAMP   -- excepción: CURRENT_TIMESTAMP como hora del canje
      WHERE codigo_verificacion = p_codigo;
@@ -1785,7 +1791,10 @@ BEGIN
         IF OLD.estado = 'activo' AND v_limite = v_anterior THEN
             RETURN NEW;
         END IF;
-        IF v_limite IS NULL OR v_limite < CURRENT_DATE THEN   -- excepción: CURRENT_DATE para comparar con hoy
+        IF v_limite IS NULL THEN
+            RAISE EXCEPTION 'RR-44: la incidencia % no puede estar activa sin fecha estimada de resolución',
+                NEW.numero_reporte;
+        ELSIF v_limite < CURRENT_DATE THEN   -- excepción: CURRENT_DATE para comparar con hoy
             RAISE EXCEPTION 'RR-44: la incidencia % no puede estar activa: pasó su fecha de resolución sin prórroga vigente',
                 NEW.numero_reporte;
         END IF;
@@ -1797,7 +1806,8 @@ CREATE TRIGGER trg_incidencia_estado BEFORE INSERT OR UPDATE ON incidencia
 
 -- Reporta una incidencia por rol: cada rol solo tiene EXECUTE sobre su variante
 -- (así un visitante o guía no puede invocar la variante de institución y saltarse
--- RR-42). sp_reportar_incidencia (SECURITY INVOKER) despacha según p_rol.
+-- RR-42). Revisa antes las fechas (RR-41) y el tramo (RR-52) para dar la causa
+-- exacta. sp_reportar_incidencia (SECURITY INVOKER) despacha según p_rol.
 -- Autor: Mauricio
 CREATE OR REPLACE PROCEDURE sp_reportar_incidencia_visitante(p_tipo_doc VARCHAR, p_num_doc VARCHAR,
                                                              p_fecha_deteccion TIMESTAMP, p_fecha_estimada DATE,
@@ -1816,6 +1826,12 @@ BEGIN
      WHERE tipo_documento = p_tipo_doc AND numero_documento = p_num_doc;
     IF v_generador IS NULL THEN
         RAISE EXCEPTION 'RR-28: quien reporta la incidencia debe ser un generador de alertas';
+    END IF;
+    IF p_fecha_estimada < CAST(p_fecha_deteccion AS DATE) THEN   -- excepción: CAST a DATE para comparar días
+        RAISE EXCEPTION 'RR-41: La fecha estimada de resolución no puede ser anterior a la fecha de detección';
+    END IF;
+    IF p_inicio_latitud = p_fin_latitud AND p_inicio_longitud = p_fin_longitud THEN
+        RAISE EXCEPTION 'RR-52: El inicio y el fin del tramo deben ser distintos';
     END IF;
     SELECT MAX(numero_reporte) INTO v_numero FROM incidencia;
     IF v_numero IS NULL THEN v_numero := 0; END IF;
@@ -1852,6 +1868,12 @@ BEGIN
     IF v_generador IS NULL THEN
         RAISE EXCEPTION 'RR-28: quien reporta la incidencia debe ser un generador de alertas';
     END IF;
+    IF p_fecha_estimada < CAST(p_fecha_deteccion AS DATE) THEN   -- excepción: CAST a DATE para comparar días
+        RAISE EXCEPTION 'RR-41: La fecha estimada de resolución no puede ser anterior a la fecha de detección';
+    END IF;
+    IF p_inicio_latitud = p_fin_latitud AND p_inicio_longitud = p_fin_longitud THEN
+        RAISE EXCEPTION 'RR-52: El inicio y el fin del tramo deben ser distintos';
+    END IF;
     SELECT MAX(numero_reporte) INTO v_numero FROM incidencia;
     IF v_numero IS NULL THEN v_numero := 0; END IF;
     INSERT INTO incidencia (numero_reporte, fecha_hora_deteccion, fecha_estimada_resolucion, narrativa, estado,
@@ -1885,6 +1907,12 @@ BEGIN
     SELECT id_generador INTO v_generador FROM institucion WHERE rif_institucional = p_rif;
     IF v_generador IS NULL THEN
         RAISE EXCEPTION 'RR-28: quien reporta la incidencia debe ser un generador de alertas';
+    END IF;
+    IF p_fecha_estimada < CAST(p_fecha_deteccion AS DATE) THEN   -- excepción: CAST a DATE para comparar días
+        RAISE EXCEPTION 'RR-41: La fecha estimada de resolución no puede ser anterior a la fecha de detección';
+    END IF;
+    IF p_inicio_latitud = p_fin_latitud AND p_inicio_longitud = p_fin_longitud THEN
+        RAISE EXCEPTION 'RR-52: El inicio y el fin del tramo deben ser distintos';
     END IF;
     SELECT MAX(numero_reporte) INTO v_numero FROM incidencia;
     IF v_numero IS NULL THEN v_numero := 0; END IF;
@@ -2098,6 +2126,9 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
     v_numero INTEGER;
 BEGIN
+    IF p_calificacion IS NULL OR p_seguridad IS NULL THEN
+        RAISE EXCEPTION 'RR-46: la evaluación necesita la calificación y el índice de seguridad, de 1 a 5';
+    END IF;
     SELECT COUNT(*) + 1 INTO v_numero FROM evaluacion;
     -- Si el número ya se usó (alguna reseña se borró), se prueba con el siguiente.
     WHILE EXISTS (SELECT 1 FROM evaluacion WHERE codigo_resena = 'RES-' || fn_cuatro_cifras(v_numero)) LOOP
@@ -2132,7 +2163,7 @@ BEGIN
     RETURN p_km * 60 / v_velocidad_kmh;
 END $$;
 
--- RF-VA-06: una parada está habilitada para transbordo si está activa
+-- RF-VA-06 y RF-REP-07: una parada está habilitada para transbordo si está activa
 -- y tiene al menos una vía adyacente habilitada y sin incidencias vigentes (RR-14,
 -- RR-15 y RR-44). v_parada_via se crea en 07_consultas.sql.
 -- Autor: Carlota
@@ -2235,6 +2266,59 @@ BEGIN
         v_lista := fn_agregar_a_lista(v_lista, v_fila.texto);
     END LOOP;
     RETURN v_lista;
+END $$;
+
+-- RF-REP-06: hitos incluidos en una experiencia.
+-- Autor: Luis
+CREATE OR REPLACE FUNCTION fn_hitos_experiencia(p_titulo VARCHAR, p_activacion DATE)
+RETURNS VARCHAR LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_fila  RECORD;
+    v_lista VARCHAR;
+BEGIN
+    FOR v_fila IN SELECT hito_nombre AS texto FROM incluye
+                   WHERE exp_titulo = p_titulo AND exp_fecha_activacion = p_activacion
+                   ORDER BY hito_nombre LOOP
+        v_lista := fn_agregar_a_lista(v_lista, v_fila.texto);
+    END LOOP;
+    RETURN v_lista;
+END $$;
+
+-- RF-REP-06: servicios integrados en una experiencia.
+-- Autor: Luis
+CREATE OR REPLACE FUNCTION fn_servicios_experiencia(p_titulo VARCHAR, p_activacion DATE)
+RETURNS VARCHAR LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_fila  RECORD;
+    v_lista VARCHAR;
+BEGIN
+    FOR v_fila IN SELECT nombre_servicio AS texto FROM integra
+                   WHERE exp_titulo = p_titulo AND exp_fecha_activacion = p_activacion
+                   ORDER BY nombre_servicio LOOP
+        v_lista := fn_agregar_a_lista(v_lista, v_fila.texto);
+    END LOOP;
+    RETURN v_lista;
+END $$;
+
+-- RF-REP-06: vigencia de una experiencia en la fecha de hoy.
+-- Autor: Luis
+CREATE OR REPLACE FUNCTION fn_vigencia(p_activacion DATE, p_vencimiento DATE)
+RETURNS VARCHAR LANGUAGE plpgsql AS $$
+BEGIN
+    IF p_activacion > CURRENT_DATE THEN RETURN 'por activar';   -- excepción: CURRENT_DATE para comparar con hoy
+    ELSIF p_vencimiento < CURRENT_DATE THEN RETURN 'vencida';   -- excepción: CURRENT_DATE para comparar con hoy
+    END IF;
+    RETURN 'vigente';
+END $$;
+
+-- RF-REP-04: días que lleva abierta una incidencia, desde la detección hasta hoy.
+-- Las resueltas devuelven NULL: el modelo no guarda la fecha de cierre.
+-- Autor: Mauricio
+CREATE OR REPLACE FUNCTION fn_dias_abiertos(p_deteccion TIMESTAMP, p_estado VARCHAR)
+RETURNS INTEGER LANGUAGE plpgsql AS $$
+BEGIN
+    IF p_estado = 'resuelto' THEN RETURN NULL; END IF;
+    RETURN CURRENT_DATE - CAST(p_deteccion AS DATE);   -- excepción: CURRENT_DATE y CAST a DATE para restar días
 END $$;
 
 -- RF-REP-01: día de la semana con más visitas de un hito o de una ruta entre dos

@@ -1,11 +1,11 @@
 -- =============================================================================
 --  RutasVenezuela · Sistemas de Bases de Datos (INFO-02012) · NRC 16375 · Grupo 4
---  08_reportes.sql · Vistas de los 3 reportes (vr01 a vr03).
+--  08_reportes.sql · Vistas de los 7 reportes (vr01 a vr07).
 --  Cada vista tiene las columnas de parámetros (para el WHERE) y las de salida.
 --  Cuando un parámetro obliga a contar después de filtrar (un rango de fechas, por
 --  ejemplo), la vista deja el detalle y el reporte es la consulta «Uso» de su
 --  comentario, con GROUP BY. web/server.js ejecuta esas mismas consultas.
---  Las listas (categorías, eventos, rutas) van separadas por «; ».
+--  Las listas (categorías, rutas, hitos, servicios) van separadas por «; ».
 --  «Incidencia activa» es la incidencia vigente de RR-44 (v_incidencia_vigente).
 -- =============================================================================
 
@@ -117,3 +117,118 @@ SELECT 'Servicio', s.nombre, NULL, NULL, NULL, s.rif_comercio, m.razon_social, s
   FROM credencial c
   JOIN servicio s ON s.rif_comercio = c.rif_comercio AND s.nombre = c.nombre_servicio
   JOIN comercio m ON m.rif = s.rif_comercio;
+
+-- Apoyo de REP-04: tipo y nombre de quien puede reportar una incidencia.
+-- Autor: Mauricio
+CREATE VIEW v_generador AS
+SELECT id_generador, 'visitante' AS tipo, primer_nombre || ' ' || primer_apellido AS nombre
+  FROM visitante
+ WHERE id_generador IS NOT NULL
+UNION ALL
+SELECT id_generador, 'guía', num_registro_turistico || ' ' || codigo_licencia
+  FROM guia
+ WHERE id_generador IS NOT NULL
+UNION ALL
+SELECT id_generador, 'institución', denominacion_oficial
+  FROM institucion
+ WHERE id_generador IS NOT NULL;
+
+-- Apoyo de REP-04: hito o vía que afecta cada incidencia.
+-- Autor: Mauricio
+CREATE VIEW v_incidencia_objeto AS
+SELECT numero_reporte, 'Hito' AS tipo, hito_nombre AS nombre, hito_municipio AS municipio, hito_estado AS estado
+  FROM incidencia
+ WHERE hito_nombre IS NOT NULL
+UNION ALL
+SELECT numero_reporte, 'Vía', via_nombre, via_municipio, via_estado
+  FROM incidencia
+ WHERE via_nombre IS NOT NULL;
+
+-- REP-04 · RF-REP-04: una fila por incidencia. Los días abiertos se cuentan hasta
+-- hoy; las resueltas no los tienen porque el modelo no guarda la fecha de cierre.
+-- El guía no tiene nombre en el modelo: se muestra su registro y su licencia.
+-- Uso: SELECT * FROM vr04_incidencias
+--       WHERE estado = 'activo' AND tipo_objeto = 'Hito' AND tipo_generador = 'institución'
+--         AND fecha_deteccion BETWEEN '2026-11-01' AND '2026-12-31';
+-- Conteo por severidad y estado:
+--      SELECT severidad, estado, COUNT(*) AS incidencias
+--        FROM vr04_incidencias
+--       WHERE fecha_deteccion BETWEEN '2026-11-01' AND '2026-12-31'
+--       GROUP BY severidad, estado
+--       ORDER BY severidad, estado;
+-- Autor: Mauricio
+CREATE VIEW vr04_incidencias AS
+SELECT i.numero_reporte, i.fecha_hora_deteccion,
+       CAST(i.fecha_hora_deteccion AS DATE) AS fecha_deteccion,   -- excepción: CAST a DATE para filtrar por día
+       o.tipo AS tipo_objeto, o.nombre AS objeto, o.municipio AS objeto_municipio, o.estado AS objeto_estado,
+       g.tipo AS tipo_generador, g.nombre AS generador, i.severidad, i.estado,
+       iv.denominacion_oficial AS institucion_verifica, i.fecha_estimada_resolucion, i.fecha_prorroga,
+       i.justificacion, fn_dias_abiertos(i.fecha_hora_deteccion, i.estado) AS dias_abiertos,
+       ic.denominacion_oficial AS institucion_cierra
+  FROM incidencia i
+  JOIN v_incidencia_objeto o ON o.numero_reporte = i.numero_reporte
+  JOIN v_generador g ON g.id_generador = i.id_generador
+  LEFT JOIN institucion iv ON iv.rif_institucional = i.rif_verifica
+  LEFT JOIN institucion ic ON ic.rif_institucional = i.rif_cierra
+ ORDER BY i.severidad = 'crítico' DESC, i.severidad = 'medio' DESC, i.estado = 'resuelto',
+          fn_dias_abiertos(i.fecha_hora_deteccion, i.estado) DESC, i.numero_reporte;
+
+-- REP-05 · RF-REP-05: desempeño y calidad de rutas. Una fila por ruta y evaluación
+-- verificada (una sola fila, sin evaluación, si la ruta no tiene ninguna).
+-- Uso: SELECT ruta, municipio, estado, tipo, nivel_dificultad, recorridos,
+--             COUNT(codigo_resena) AS evaluaciones_verificadas, AVG(calificacion) AS calificacion_promedio,
+--             AVG(indice_seguridad) AS seguridad_promedio, guias_adscritos
+--        FROM vr05_desempeno_rutas
+--       WHERE fecha_emision BETWEEN '2026-11-01' AND '2026-12-31' AND tipo = 'Fija'
+--       GROUP BY ruta, municipio, estado, tipo, nivel_dificultad, recorridos, guias_adscritos
+--       ORDER BY COUNT(codigo_resena) = 0, calificacion_promedio DESC;
+-- Sin rango de fechas salen todas las rutas; con rango, solo las evaluadas en él.
+-- Autor: Carlota
+CREATE VIEW vr05_desempeno_rutas AS
+SELECT r.nombre AS ruta, r.municipio, r.estado, r.tipo, r.nivel_dificultad, r.recorridos,
+       (SELECT COUNT(*) FROM adscrito_a a
+         WHERE a.ruta_estado = r.estado AND a.ruta_municipio = r.municipio
+           AND a.ruta_nombre = r.nombre) AS guias_adscritos,
+       e.codigo_resena, e.fecha_emision, e.calificacion, e.indice_seguridad
+  FROM va_ruta r
+  LEFT JOIN evaluacion e
+    ON e.ruta_estado = r.estado AND e.ruta_municipio = r.municipio AND e.ruta_nombre = r.nombre
+   AND e.verificacion_recorrido;
+
+-- REP-06 · RF-REP-06: experiencias promocionales por comercio y guía, una fila por
+-- experiencia. La calificación es el promedio de la ruta (vc04_promedio_ruta).
+-- Uso: SELECT * FROM vr06_experiencias WHERE vigencia = 'vigente' AND ruta = 'Ruta Colonial de Coro';
+-- Otros parámetros: comercio, guia_registro y guia_licencia.
+-- Autor: Luis
+CREATE VIEW vr06_experiencias AS
+SELECT e.titulo, e.fecha_activacion, e.fecha_vencimiento,
+       fn_vigencia(e.fecha_activacion, e.fecha_vencimiento) AS vigencia,
+       e.rif_comercio, c.razon_social AS comercio, e.guia_registro, e.guia_licencia,
+       e.ruta_nombre AS ruta, e.ruta_municipio, e.ruta_estado,
+       fn_hitos_experiencia(e.titulo, e.fecha_activacion) AS hitos_incluidos,
+       fn_servicios_experiencia(e.titulo, e.fecha_activacion) AS servicios_integrados,
+       e.precio_total, e.porcentaje_descuento, e.cupo_maximo, p.calificacion_promedio
+  FROM experiencia e
+  JOIN comercio c ON c.rif = e.rif_comercio
+  LEFT JOIN vc04_promedio_ruta p
+    ON p.ruta_estado = e.ruta_estado AND p.ruta_municipio = e.ruta_municipio AND p.ruta_nombre = e.ruta_nombre
+ ORDER BY c.razon_social, e.fecha_activacion DESC, e.titulo;
+
+-- REP-07 · RF-REP-07: disponibilidad operativa de paradas, una fila por parada y
+-- vía adyacente. habilitada_transbordo es de la parada y se repite en sus vías.
+-- Uso: SELECT * FROM vr07_disponibilidad_paradas
+--       WHERE modalidad = 'autobús' AND estado_operativo = 'activa' AND via = 'Av. Los Médanos';
+-- Por ruta (va_ruta_parada lee incluye_parada):
+--      SELECT * FROM vr07_disponibilidad_paradas
+--       WHERE codigo_terminal IN (SELECT codigo_terminal FROM va_ruta_parada
+--                                  WHERE ruta_nombre = 'Ruta Colonial de Coro');
+-- Autor: Carlota
+CREATE VIEW vr07_disponibilidad_paradas AS
+SELECT p.codigo_terminal, p.nombre AS parada, p.nombre_modalidad AS modalidad, p.estado_operativo,
+       p.hora_apertura, p.hora_cierre, p.frecuencia_min, p.aforo_maximo, p.adecuacion_discapacidad,
+       v.via_estado, v.via_municipio, v.via_nombre AS via, v.estado_habilitacion AS estado_via,
+       v.incidencias_vigentes AS incidencias_activas,
+       fn_parada_habilitada(p.codigo_terminal) AS habilitada_transbordo
+  FROM parada p
+  LEFT JOIN v_parada_via v ON v.codigo_terminal = p.codigo_terminal
+ ORDER BY p.nombre_modalidad, fn_parada_habilitada(p.codigo_terminal), p.nombre, p.codigo_terminal, v.via_nombre;

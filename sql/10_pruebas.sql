@@ -128,20 +128,56 @@ BEGIN;
 UPDATE parada SET estado_operativo = 'activa' WHERE codigo_terminal = 'BUS-MER-02';
 ROLLBACK;
 
--- debe fallar: RR-14 (deja una parada activa sin vía habilitada)
+-- debe funcionar: RR-14 y RR-15, al cerrar la única vía de una parada, esta pasa a «en mantenimiento» y deja de ser transbordo
 BEGIN;
-UPDATE via SET estado_habilitacion = 'cierre total por mantenimiento' WHERE nombre = 'Muelle de Tucacas';
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM vc06_paradas_ruta WHERE codigo_terminal = 'BUS-COR-01' AND habilitada_transbordo) THEN
+        RAISE EXCEPTION 'BUS-COR-01 debía ser transbordo antes del cierre';
+    END IF;
+    CALL sp_modificar_via('Falcón', 'Miranda', 'Av. Los Médanos', 'Falcón', 'Miranda', 'Av. Los Médanos',
+                          'avenida', 'asfalto', 'cierre total por mantenimiento');
+    IF (SELECT estado_operativo FROM parada WHERE codigo_terminal = 'BUS-COR-01') <> 'en mantenimiento' THEN
+        RAISE EXCEPTION 'La parada no pasó a en mantenimiento';
+    END IF;
+    IF EXISTS (SELECT 1 FROM vc06_paradas_ruta WHERE codigo_terminal = 'BUS-COR-01' AND habilitada_transbordo) THEN
+        RAISE EXCEPTION 'La parada sigue como transbordo';
+    END IF;
+END $$;
 ROLLBACK;
 
--- debe fallar: RR-15 (es la vía compartida de una parada de transbordo)
+-- debe funcionar: RR-14 y RR-15, una parada con otra vía habilitada sigue activa, pero no es transbordo por la vía cerrada
 BEGIN;
 UPDATE via SET estado_habilitacion = 'cierre total por mantenimiento' WHERE nombre = 'Calle Carabobo';
+DO $$
+BEGIN
+    IF (SELECT estado_operativo FROM parada WHERE codigo_terminal = 'BUS-MCB-02') <> 'activa' THEN
+        RAISE EXCEPTION 'La parada tiene otra vía habilitada y debía seguir activa';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM vc06_paradas_ruta
+                    WHERE codigo_terminal = 'BUS-MCB-02' AND via_compartida = 'Calle Carabobo'
+                      AND NOT via_habilitada AND NOT habilitada_transbordo) THEN
+        RAISE EXCEPTION 'C06 ofrece el transbordo por la vía cerrada';
+    END IF;
+END $$;
+ROLLBACK;
+
+-- debe fallar: RR-15 (comparte con la ruta Centro de Maracaibo a Pie una vía con cierre total)
+BEGIN;
+UPDATE via SET estado_habilitacion = 'cierre total por mantenimiento' WHERE nombre = 'Calle Carabobo';
+CALL sp_agregar_parada_ruta('Zulia', 'Maracaibo', 'Centro de Maracaibo a Pie', 'BUS-MCB-02');
 ROLLBACK;
 
 -- debe fallar: RR-15 (está cerrada y es adyacente a una parada de la ruta)
 BEGIN;
 INSERT INTO transcurrido (ruta_estado, ruta_municipio, ruta_nombre, via_estado, via_municipio, via_nombre)
 VALUES ('Sucre', 'Sucre', 'Ruta de los Castillos de Cumaná', 'Sucre', 'Sucre', 'Av. Perimetral');
+ROLLBACK;
+
+-- debe fallar: RR-13 (debe ser adyacente a al menos una vía)
+BEGIN;
+CALL sp_registrar_parada('PRUEBA-01', 'Parada sin vía', 10, TRUE, 10.5, -66.9, 900, '06:00', '20:00', 'activa', 'metro',
+                         NULL, NULL, NULL);
 ROLLBACK;
 
 -- debe funcionar: RR-12, RR-13 y RR-14, vía y parada nuevas
@@ -195,6 +231,13 @@ ROLLBACK;
 BEGIN;
 INSERT INTO incluye_parada (ruta_estado, ruta_municipio, ruta_nombre, codigo_terminal, orden)
 VALUES ('Distrito Capital', 'Libertador', 'Mi día en Caracas colonial', 'MTR-CCS-01', 9);
+ROLLBACK;
+
+-- debe fallar: RR-22 (debe tener al menos dos hitos)
+BEGIN;
+CALL sp_crear_ruta_fija('Ruta de un hito', CAST(60 AS SMALLINT), '09:00', 'baja',
+                        'Distrito Capital', 'Libertador', 'Catedral', 'Catedral de Caracas', NULL, NULL, NULL, NULL,
+                        'Distrito Capital', 'Libertador', 'Av. Urdaneta', 'histórico');
 ROLLBACK;
 
 -- debe fallar: RR-22 (debe conservar al menos dos elementos)
@@ -317,6 +360,12 @@ BEGIN;
 UPDATE credencial SET estado = 'emitido', fecha_hora_canje = NULL WHERE codigo_verificacion = 'CRD-2026-0001';
 ROLLBACK;
 
+-- debe fallar: RR-36 (solo se canjea el día de su visita)
+BEGIN;
+UPDATE credencial SET fecha_hora_visita = '2030-01-05 10:00' WHERE codigo_verificacion = 'CRD-2026-0004';
+CALL sp_canjear_credencial(11, 'CRD-2026-0004');
+ROLLBACK;
+
 -- debe fallar: RR-35 (no se puede canjear: está canjeado)
 BEGIN;
 CALL sp_canjear_credencial(1, 'CRD-2026-0001');
@@ -414,6 +463,18 @@ BEGIN;
 UPDATE incidencia SET fecha_prorroga = '2027-03-01', justificacion = NULL WHERE numero_reporte = 3;
 ROLLBACK;
 
+-- debe fallar: RR-41 (La fecha estimada de resolución no puede ser anterior a la fecha de detección)
+BEGIN;
+CALL sp_reportar_incidencia('visitante', 'cédula de identidad', 'V-18234567', '2026-12-05 10:00', '2026-12-01', 'Prueba', 'bajo',
+                            'Zulia', 'Maracaibo', 'Bolívar', 'Teatro Baralt', NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+ROLLBACK;
+
+-- debe fallar: RR-41 (La fecha estimada de resolución no puede ser anterior a la fecha de detección)
+BEGIN;
+CALL sp_reportar_incidencia('ente', 'G-20000101-0', NULL, '2026-12-05 10:00', '2026-12-01', 'Prueba', 'bajo',
+                            'Zulia', 'Maracaibo', 'Bolívar', 'Teatro Baralt', NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+ROLLBACK;
+
 -- debe fallar: RR-42 (es preliminar si y solo si no la verificó una institución)
 BEGIN;
 UPDATE incidencia SET estado = 'activo' WHERE numero_reporte = 4;
@@ -434,6 +495,35 @@ BEGIN;
 UPDATE incidencia SET tramo_fin_latitud = NULL WHERE numero_reporte = 1;
 ROLLBACK;
 
+-- debe fallar: RR-52 (El inicio y el fin del tramo deben ser distintos)
+BEGIN;
+CALL sp_reportar_incidencia('visitante', 'cédula de identidad', 'V-18234567', '2026-12-05 10:00', '2028-01-15', 'Prueba', 'bajo',
+                            NULL, NULL, NULL, NULL, 'Zulia', 'Maracaibo', 'Calle Carabobo', 10.64, -71.61, 10.64, -71.61);
+ROLLBACK;
+
+-- debe funcionar: RR-44, estado_mostrado es «vencida» solo si la incidencia activa pasó su fecha límite
+BEGIN;
+ALTER TABLE incidencia DISABLE TRIGGER trg_incidencia_estado;   -- excepción: simula que pasó el tiempo desde que se activó
+UPDATE incidencia SET fecha_hora_deteccion = '2026-01-10 08:00', fecha_estimada_resolucion = '2026-01-20' WHERE numero_reporte = 3;
+DO $$
+BEGIN
+    IF (SELECT estado_mostrado FROM va_incidencia WHERE numero_reporte = 3) <> 'vencida' THEN
+        RAISE EXCEPTION 'La incidencia con fecha pasada y sin prórroga debía salir vencida';
+    END IF;
+    UPDATE incidencia SET fecha_prorroga = '2026-01-30', justificacion = 'Prueba' WHERE numero_reporte = 3;
+    IF (SELECT estado_mostrado FROM va_incidencia WHERE numero_reporte = 3) <> 'vencida' THEN
+        RAISE EXCEPTION 'La incidencia con la prórroga pasada debía salir vencida';
+    END IF;
+    UPDATE incidencia SET fecha_prorroga = CURRENT_DATE WHERE numero_reporte = 3;   -- excepción: CURRENT_DATE, el último día sigue vigente
+    IF (SELECT estado_mostrado FROM va_incidencia WHERE numero_reporte = 3) <> 'activo' THEN
+        RAISE EXCEPTION 'La incidencia con prórroga vigente debía salir activo';
+    END IF;
+    IF (SELECT estado_mostrado FROM va_incidencia WHERE numero_reporte = 6) <> 'resuelto' THEN
+        RAISE EXCEPTION 'La incidencia resuelta debía salir resuelto';
+    END IF;
+END $$;
+ROLLBACK;
+
 -- debe funcionar: ciclo completo de una incidencia de un visitante (reporte, verificación, prórroga y cierre)
 BEGIN;
 CALL sp_reportar_incidencia('visitante', 'cédula de identidad', 'V-18234567', '2026-12-05 10:00', '2028-01-15', 'Prueba', 'bajo',
@@ -443,12 +533,32 @@ CALL sp_prorrogar_incidencia(21, '2028-02-15', 'Faltan materiales', 'medio');
 CALL sp_resolver_incidencia('G-20000101-0', 21);
 ROLLBACK;
 
+-- debe funcionar: REP-07 cuenta una incidencia nueva en la vía (con su tramo) de la parada BUS-COR-01
+BEGIN;
+CALL sp_reportar_incidencia('ente', 'G-20000505-4', NULL, '2026-12-05 10:00', '2028-01-15', 'Prueba', 'bajo',
+                            NULL, NULL, NULL, NULL, 'Falcón', 'Miranda', 'Av. Los Médanos', 11.415, -69.68, 11.418, -69.676);
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM vr07_disponibilidad_paradas
+                    WHERE codigo_terminal = 'BUS-COR-01' AND via = 'Av. Los Médanos'
+                      AND incidencias_activas = 1 AND NOT habilitada_transbordo) THEN
+        RAISE EXCEPTION 'REP-07 no refleja la incidencia de la vía';
+    END IF;
+END $$;
+ROLLBACK;
+
 -- =============================================================================
 -- 5. EVALUACIONES · Autor: Luis
 -- =============================================================================
 -- debe fallar: RR-45 (exp_evaluacion_r_45)
 BEGIN;
 UPDATE evaluacion SET ruta_estado = NULL, ruta_municipio = NULL, ruta_nombre = NULL WHERE codigo_resena = 'RES-0001';
+ROLLBACK;
+
+-- debe fallar: RR-46 (necesita la calificación y el índice de seguridad)
+BEGIN;
+CALL sp_registrar_evaluacion('cédula de identidad', 'V-18234567', NULL, NULL, 'Sin estrellas', NULL, NULL, NULL,
+                             'Distrito Capital', 'Libertador', 'Catedral', 'Plaza Bolívar de Caracas');
 ROLLBACK;
 
 -- debe fallar: RR-46 (dom_evaluacion_calificacion)
@@ -510,11 +620,15 @@ SELECT * FROM vc07_credencial WHERE codigo_verificacion = 'CRD-2026-0004';
 SELECT * FROM vc07_experiencias_vigentes;
 ROLLBACK;
 
--- debe funcionar: reportes · Autores: Carlota (REP-01), Mauricio (REP-02), Luis (REP-03)
+-- debe funcionar: reportes · Autores: Carlota (REP-01, 05, 07), Mauricio (REP-02, 04), Luis (REP-03, 06)
 BEGIN;
 SELECT * FROM vr01_afluencia WHERE fecha BETWEEN '2026-11-01' AND '2026-11-30';
 SELECT * FROM vr02_conservacion_hitos;
 SELECT * FROM vr03_demanda_servicios;
+SELECT * FROM vr04_incidencias;
+SELECT * FROM vr05_desempeno_rutas;
+SELECT * FROM vr06_experiencias;
+SELECT * FROM vr07_disponibilidad_paradas;
 ROLLBACK;
 
 -- Las pruebas siguientes comparan cada vista con un cálculo hecho sobre las tablas.
@@ -565,6 +679,52 @@ BEGIN
 END $$;
 ROLLBACK;
 
+-- debe fallar: RR-05 (la latitud debe estar entre -90 y 90)
+BEGIN;
+SELECT fn_distancia_km(95, -66.9, latitud, longitud) FROM vc05_anclajes;
+ROLLBACK;
+
+-- debe fallar: RR-05 (la longitud debe estar entre -180 y 180)
+BEGIN;
+SELECT fn_distancia_km(10.5, -200, latitud, longitud) FROM vc05_anclajes;
+ROLLBACK;
+
+-- debe funcionar: RR-05, distancia desde una posición válida · Autor: Mauricio
+BEGIN;
+SELECT fn_distancia_km(10.5, -66.9, latitud, longitud) FROM vc05_anclajes;
+ROLLBACK;
+
+-- debe funcionar: una ruta nueva sale en va_mis_rutas de su autor, en orden, y no en las de otro visitante · Autor: Carlota
+BEGIN;
+DO $$
+DECLARE
+    v_fila  RECORD;
+    v_orden INTEGER := 0;
+BEGIN
+    CALL sp_crear_ruta_dinamica('cédula de identidad', 'V-18234567', 'Ruta de prueba', CAST(60 AS SMALLINT), '09:00', 'baja',
+                                'Zulia', 'Maracaibo', 'Bolívar', 'Teatro Baralt',
+                                'Zulia', 'Maracaibo', 'Bolívar', 'Catedral de Maracaibo',
+                                'Zulia', 'Maracaibo', 'Calle Carabobo', 'urbano', 'a pie');
+    CALL sp_agregar_parada_ruta('Zulia', 'Maracaibo', 'Ruta de prueba', 'BUS-MCB-02');
+    FOR v_fila IN SELECT orden, tipo_elemento, elemento FROM va_mis_rutas
+                   WHERE tipo_doc_autor = 'cédula de identidad' AND num_doc_autor = 'V-18234567'
+                     AND nombre = 'Ruta de prueba' LOOP
+        v_orden := v_orden + 1;
+        IF v_fila.orden <> v_orden
+           OR (v_orden = 1 AND v_fila.elemento <> 'Teatro Baralt')
+           OR (v_orden = 3 AND v_fila.tipo_elemento <> 'Parada') THEN
+            RAISE EXCEPTION 'La secuencia de la ruta no sale en orden';
+        END IF;
+    END LOOP;
+    IF v_orden <> 3 THEN
+        RAISE EXCEPTION 'La ruta nueva debía tener 3 elementos y tiene %', v_orden;
+    END IF;
+    IF EXISTS (SELECT 1 FROM va_mis_rutas WHERE num_doc_autor = 'V-20111222' AND nombre = 'Ruta de prueba') THEN
+        RAISE EXCEPTION 'La ruta sale en las de otro visitante';
+    END IF;
+END $$;
+ROLLBACK;
+
 -- debe funcionar: C06 lista todas las paradas de las rutas y no habilita las que no están activas · Autor: Carlota
 BEGIN;
 DO $$
@@ -587,13 +747,20 @@ BEGIN
 END $$;
 ROLLBACK;
 
--- debe funcionar: C06 solo habilita paradas que cumplen fn_parada_habilitada · Autor: Carlota
+-- debe funcionar: C06 y REP-07 coinciden en las paradas habilitadas para transbordo · Autor: Carlota
 BEGIN;
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM vc06_paradas_ruta
                 WHERE habilitada_transbordo AND NOT fn_parada_habilitada(codigo_terminal)) THEN
-        RAISE EXCEPTION 'C06 habilita una parada que no cumple fn_parada_habilitada';
+        RAISE EXCEPTION 'C06 habilita una parada que REP-07 no habilita';
+    END IF;
+    IF EXISTS (SELECT 1 FROM vr07_disponibilidad_paradas r
+                WHERE r.habilitada_transbordo
+                  AND EXISTS (SELECT 1 FROM incluye_parada v WHERE v.codigo_terminal = r.codigo_terminal)
+                  AND NOT EXISTS (SELECT 1 FROM vc06_paradas_ruta v
+                                   WHERE v.codigo_terminal = r.codigo_terminal AND v.habilitada_transbordo)) THEN
+        RAISE EXCEPTION 'REP-07 habilita una parada que C06 no habilita';
     END IF;
 END $$;
 ROLLBACK;
@@ -693,6 +860,83 @@ BEGIN
 END $$;
 ROLLBACK;
 
+-- debe funcionar: REP-04 tiene una fila por incidencia, con su generador, y cuenta los días abiertos · Autor: Mauricio
+BEGIN;
+DO $$
+BEGIN
+    IF (SELECT COUNT(*) FROM vr04_incidencias) <> (SELECT COUNT(*) FROM incidencia) THEN
+        RAISE EXCEPTION 'REP-04 no tiene una fila por incidencia';
+    END IF;
+    IF (SELECT COUNT(*) FROM vr04_incidencias WHERE tipo_generador = 'guía')
+       <> (SELECT COUNT(*) FROM incidencia i JOIN guia g ON g.id_generador = i.id_generador) THEN
+        RAISE EXCEPTION 'REP-04 no identifica a los guías';
+    END IF;
+    IF EXISTS (SELECT 1 FROM vr04_incidencias
+                WHERE (estado = 'resuelto' AND dias_abiertos IS NOT NULL)
+                   OR (estado <> 'resuelto' AND fecha_deteccion + dias_abiertos <> CURRENT_DATE)) THEN
+        RAISE EXCEPTION 'REP-04 no cuenta bien los días abiertos';
+    END IF;
+END $$;
+ROLLBACK;
+
+-- debe funcionar: REP-05 promedia solo las evaluaciones verificadas de cada ruta · Autor: Carlota
+BEGIN;
+DO $$
+BEGIN
+    IF (SELECT COUNT(codigo_resena) FROM vr05_desempeno_rutas)
+       <> (SELECT COUNT(*) FROM evaluacion WHERE ruta_nombre IS NOT NULL AND verificacion_recorrido) THEN
+        RAISE EXCEPTION 'REP-05 no tiene todas las evaluaciones verificadas';
+    END IF;
+    IF (SELECT COUNT(DISTINCT estado || municipio || ruta) FROM vr05_desempeno_rutas) <> (SELECT COUNT(*) FROM ruta) THEN
+        RAISE EXCEPTION 'REP-05 no tiene todas las rutas';
+    END IF;
+    IF (SELECT AVG(calificacion) FROM vr05_desempeno_rutas WHERE ruta = 'Ruta Colonial de Coro')
+       <> (SELECT AVG(calificacion) FROM evaluacion WHERE ruta_nombre = 'Ruta Colonial de Coro' AND verificacion_recorrido) THEN
+        RAISE EXCEPTION 'REP-05 no promedia bien la calificación';
+    END IF;
+END $$;
+ROLLBACK;
+
+-- debe funcionar: REP-06 clasifica cada experiencia como vigente, vencida o por activar · Autor: Luis
+BEGIN;
+DO $$
+BEGIN
+    IF (SELECT COUNT(*) FROM vr06_experiencias) <> (SELECT COUNT(*) FROM experiencia) THEN
+        RAISE EXCEPTION 'REP-06 no tiene una fila por experiencia';
+    END IF;
+    IF (SELECT COUNT(*) FROM vr06_experiencias WHERE vigencia = 'vigente')
+       <> (SELECT COUNT(*) FROM experiencia
+            WHERE fecha_activacion <= CURRENT_DATE AND (fecha_vencimiento IS NULL OR fecha_vencimiento >= CURRENT_DATE))
+       OR (SELECT COUNT(*) FROM vr06_experiencias WHERE vigencia = 'por activar')
+       <> (SELECT COUNT(*) FROM experiencia WHERE fecha_activacion > CURRENT_DATE) THEN
+        RAISE EXCEPTION 'REP-06 no calcula bien la vigencia';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM vr06_experiencias
+                    WHERE titulo = 'Ruta del Chocolate de Paria' AND hitos_incluidos IS NULL
+                      AND servicios_integrados = 'Ruta de la hacienda; Taller de chocolatería') THEN
+        RAISE EXCEPTION 'REP-06 no lista bien los servicios';
+    END IF;
+END $$;
+ROLLBACK;
+
+-- debe funcionar: REP-07 tiene una fila por vía adyacente, y una parada fuera de servicio no está habilitada · Autor: Carlota
+BEGIN;
+UPDATE parada SET estado_operativo = 'fuera de servicio' WHERE codigo_terminal = 'BUS-COR-01';
+DO $$
+BEGIN
+    IF (SELECT COUNT(via) FROM vr07_disponibilidad_paradas) <> (SELECT COUNT(*) FROM adyacente_a)
+       OR (SELECT COUNT(DISTINCT codigo_terminal) FROM vr07_disponibilidad_paradas) <> (SELECT COUNT(*) FROM parada) THEN
+        RAISE EXCEPTION 'REP-07 no tiene todas las paradas y vías';
+    END IF;
+    IF EXISTS (SELECT 1 FROM vr07_disponibilidad_paradas WHERE codigo_terminal = 'BUS-COR-01' AND habilitada_transbordo) THEN
+        RAISE EXCEPTION 'REP-07 habilita una parada fuera de servicio';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM vr07_disponibilidad_paradas WHERE codigo_terminal = 'BUS-CUM-01' AND habilitada_transbordo) THEN
+        RAISE EXCEPTION 'REP-07 no habilita una parada con una vía abierta y otra cerrada';
+    END IF;
+END $$;
+ROLLBACK;
+
 -- =============================================================================
 -- 7. SEGURIDAD · Autor: Mauricio
 -- =============================================================================
@@ -726,12 +970,17 @@ CALL sp_reportar_incidencia('visitante', 'cédula de identidad', 'V-18234567', '
                             'Zulia', 'Maracaibo', 'Bolívar', 'Teatro Baralt', NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 ROLLBACK;
 
--- debe funcionar: la cuenta de reportes lee los tres reportes
+-- debe funcionar: la cuenta de reportes lee los siete reportes
 BEGIN;
 SET ROLE u_reportes;
 SELECT * FROM vr01_afluencia;
 SELECT * FROM vr02_conservacion_hitos;
 SELECT * FROM vr03_demanda_servicios;
+SELECT * FROM vr04_incidencias;
+SELECT * FROM vr05_desempeno_rutas;
+SELECT * FROM vr06_experiencias;
+SELECT * FROM vr07_disponibilidad_paradas
+ WHERE codigo_terminal IN (SELECT codigo_terminal FROM va_ruta_parada WHERE ruta_nombre = 'Ruta Colonial de Coro');
 SELECT tipo, nombre, fn_dia_mayor_afluencia(tipo, estado, municipio, parroquia, nombre, '2026-11-01', '2026-11-30')
   FROM vr01_afluencia;
 ROLLBACK;
@@ -778,10 +1027,17 @@ SET ROLE u_app;
 SELECT * FROM va_sesion;
 SELECT * FROM va_ruta;
 SELECT * FROM va_hito_parada;
+SELECT * FROM va_mis_rutas;
 SELECT * FROM vc07_credencial;
 SELECT fn_login('guia', 'RNT-2301 LG-9001', 'sha256$otra');
 CALL sp_registrar_hito('Zulia', 'Maracaibo', 'Bolívar', 'Hito de prueba', 10.64, -71.61, 6, 'disponible', TRUE, 'urbano');
 CALL sp_registrar_evento('Evento de prueba', '2027-01-10', '2027-01-11', 'Zulia', 'Maracaibo', 'Bolívar', 'Hito de prueba');
+ROLLBACK;
+
+-- debe fallar: seguridad (permission denied for view va_mis_rutas)
+BEGIN;
+SET ROLE u_visitante;
+SELECT * FROM va_mis_rutas;
 ROLLBACK;
 
 -- debe fallar: seguridad (permission denied for table visitante)

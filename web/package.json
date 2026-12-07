@@ -7,8 +7,7 @@
   "scripts": {
     "start": "node --env-file=.env server.js",
     "db:setup": "node --env-file=.env scripts/db-setup.mjs",
-    "db:check": "node --env-file=.env scripts/db-check.mjs",
-    "sql:unir": "node scripts/unir-sql.mjs"
+    "db:check": "node --env-file=.env scripts/db-check.mjs"
   },
   "dependencies": {
     "pg": "^8.23.1"

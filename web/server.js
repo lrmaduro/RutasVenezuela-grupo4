@@ -1,11 +1,14 @@
 // RutasVenezuela · Servidor web: entrega public/app.html y comunica el navegador
-// con PostgreSQL. No valida reglas de negocio: las aplica la base y su mensaje de
-// error llega al usuario sin cambios.
+// con PostgreSQL. No valida reglas de negocio: las aplica la base, y errores.js
+// traduce los mensajes que PostgreSQL da en inglés.
 // Autor: Mauricio
 import http from "node:http";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import pg from "pg";
+import { CONSULTAS } from "./consultas.js";
+import { traducir } from "./errores.js";
+import { TABLAS, armarTabla } from "./tablas.js";
 
 const { DATABASE_URL, SESSION_SECRET, PORT = 3000 } = process.env;
 if (!DATABASE_URL || !SESSION_SECRET) {
@@ -26,8 +29,8 @@ const PUBLICAS = `va_territorio va_categoria va_modalidad va_idioma va_hito_even
   va_experiencia_hito va_experiencia_servicio va_incidencia va_evaluacion vc01_ficha_hito vc01_horario_hito
   vc02_rutas_categoria vc03_servicios_recorrido vc04_promedio_ruta vc04_valoraciones_ruta vc05_anclajes
   vc06_paradas_ruta vc07_experiencias_vigentes`.split(/\s+/);
-// vr01_afluencia tiene el documento de cada visitante: solo se lee ya contada (CONSULTAS).
-const REPORTES = ["vr02_conservacion_hitos", "vr03_demanda_servicios"];
+const REPORTES = `vr01_afluencia vr02_conservacion_hitos vr03_demanda_servicios vr04_incidencias
+  vr05_desempeno_rutas vr06_experiencias vr07_disponibilidad_paradas`.split(/\s+/);
 const todas = () => [{}];
 const propia = (s) => [{ rol: s.rol, clave1: s.clave1, ...(s.clave2 && { clave2: s.clave2 }) }];
 const documento = (s) => [{ tipo_documento: s.clave1, numero_documento: s.clave2 }];
@@ -39,6 +42,7 @@ const VISTAS = {
   va_perfil_accesibilidad: { visitante: documento },
   va_perfil_comercio: { comercio: (s) => [{ rif: s.clave1 }] },
   va_perfil_institucion: { ente: (s) => [{ rif_institucional: s.clave1 }] },
+  va_mis_rutas: { visitante: (s) => [{ tipo_doc_autor: s.clave1, num_doc_autor: s.clave2 }] },
   va_historial: { visitante: (s) => [{ tipo_doc_visitante: s.clave1, num_doc_visitante: s.clave2 }] },
   va_credencial: {
     visitante: (s) => [{ tipo_doc_visitante: s.clave1, num_doc_visitante: s.clave2 }],
@@ -47,61 +51,6 @@ const VISTAS = {
     ente: todas,
   },
   vc07_credencial: { guia: todas, comercio: todas, ente: todas },
-};
-
-/* ---------- Consultas con parámetros que no son un WHERE ---------- */
-// El navegador solo manda el nombre y los valores. Un parámetro vacío llega como
-// NULL; los obligatorios llevan «*». Sin roles, la consulta es pública.
-const CONSULTAS = {
-  // RF-VA-03 desde la posición actual
-  servicios_desde_posicion: {
-    params: ["*estado", "*municipio", "*ruta", "tipologia", "*latitud", "*longitud", "distancia_maxima"],
-    sql: `SELECT v.*, fn_distancia_km($5, $6, v.latitud, v.longitud) AS distancia_km_desde_posicion,
-                 fn_minutos_traslado(fn_distancia_km($5, $6, v.latitud, v.longitud)) AS tiempo_estimado_min_desde_posicion
-            FROM vc03_servicios_recorrido v
-           WHERE v.ruta_estado = $1 AND v.ruta_municipio = $2 AND v.ruta_nombre = $3
-             AND (v.tipologia = $4 OR $4 IS NULL) AND (v.distancia_km <= $7 OR $7 IS NULL)
-           ORDER BY distancia_km_desde_posicion, v.servicio`,
-  },
-  // RF-VA-05: anclajes cercanos a una latitud, longitud y elevación de origen
-  anclajes_cercanos: {
-    params: ["*latitud", "*longitud", "*elevacion", "radio"],
-    sql: `SELECT v.*, fn_distancia_km($1, $2, v.latitud, v.longitud) * 1000 AS distancia_m,
-                 $3 - v.altitud_suelo AS diferencia_elevacion_m,
-                 fn_distancia_km($1, $2, v.latitud, v.longitud) * 1000 <= v.radio_activacion AS dentro_radio
-            FROM vc05_anclajes v
-           WHERE fn_distancia_km($1, $2, v.latitud, v.longitud) * 1000 <= $4 OR $4 IS NULL
-           ORDER BY distancia_m, v.id_recurso_3d, v.hipervinculo`,
-  },
-  // Consultas «Uso» de los reportes 01 y 03 (sql/08_reportes.sql)
-  rep01_afluencia: {
-    roles: ["ente"], params: ["desde", "hasta"],
-    sql: `SELECT estado, municipio, parroquia, tipo, nombre, tipo_ruta, categorias, COUNT(*) AS visitas,
-                 COUNT(DISTINCT visitante) AS visitantes_distintos,
-                 COUNT(DISTINCT visitante_extranjero) * 100.0 / COUNT(DISTINCT visitante) AS porcentaje_extranjeros,
-                 fn_dia_mayor_afluencia(tipo, estado, municipio, parroquia, nombre, $1, $2) AS dia_mayor_afluencia
-            FROM vr01_afluencia
-           WHERE (fecha >= $1 OR $1 IS NULL) AND (fecha <= $2 OR $2 IS NULL)
-           GROUP BY estado, municipio, parroquia, tipo, nombre, tipo_ruta, categorias
-           ORDER BY estado, municipio, visitas DESC, nombre`,
-  },
-  rep03_demanda: {
-    roles: ["ente"], params: ["desde", "hasta", "estado_credencial"],
-    sql: `SELECT tipo, nombre, parroquia, municipio, estado, comercio, tipologia, rutas, COUNT(*) AS emitidas,
-                 SUM(canjeada) AS canjeadas, SUM(cancelada) AS canceladas, SUM(vencida) AS vencidas,
-                 SUM(cantidad_beneficiarios) AS beneficiarios, SUM(monto_abonado) AS monto_abonado,
-                 SUM(canjeada) * 100.0 / COUNT(*) AS tasa_canje
-            FROM vr03_demanda_servicios
-           WHERE (fecha_visita >= $1 OR $1 IS NULL) AND (fecha_visita <= $2 OR $2 IS NULL)
-             AND (estado_credencial = $3 OR $3 IS NULL)
-           GROUP BY tipo, nombre, parroquia, municipio, estado, rif_comercio, comercio, tipologia, rutas
-           ORDER BY beneficiarios DESC, nombre`,
-  },
-  // Observatorio: visitas por día y estado
-  visitas_por_dia: {
-    roles: ["ente"], params: [],
-    sql: "SELECT estado, fecha, COUNT(*) AS visitas FROM vr01_afluencia GROUP BY estado, fecha ORDER BY fecha, estado",
-  },
 };
 
 /* ---------- Procedimientos que se pueden ejecutar ---------- */
@@ -161,16 +110,20 @@ function exigirRol(sesion, roles) {
 /* ---------- Rutas ---------- */
 const COLUMNAS = {}; // columnas de cada vista, leídas de la base al arrancar
 
+// Condición con las filas de la vista que puede ver la cuenta; vacía si es pública.
+function condicionPermiso(vista, sesion, valores) {
+  const permisos = VISTAS[vista];
+  if (!permisos) return "";
+  exigirRol(sesion, Object.keys(permisos));
+  const filas = permisos[sesion.rol](sesion).map((alternativa) =>
+    Object.entries(alternativa).map(([c, v]) => `${c} = $${valores.push(v)}`).join(" AND ") || "TRUE");
+  return `(${filas.join(" OR ")})`;
+}
+
 async function consultarVista(nombre, filtros, sesion) {
   if (!Object.hasOwn(VISTAS, nombre)) throw new ErrorHttp(404, "Vista desconocida.");
-  const permisos = VISTAS[nombre], valores = [], condiciones = [];
+  const valores = [], condiciones = [condicionPermiso(nombre, sesion, valores)].filter(Boolean);
   const comparar = (columna, op, valor) => `${columna} ${op} $${valores.push(valor)}`;
-  if (permisos) {
-    exigirRol(sesion, Object.keys(permisos));
-    const filas = permisos[sesion.rol](sesion).map((alternativa) =>
-      Object.entries(alternativa).map(([c, v]) => comparar(c, "=", v)).join(" AND ") || "TRUE");
-    condiciones.push(`(${filas.join(" OR ")})`);
-  }
   if (nombre === "vc07_credencial" && !filtros.get("codigo_verificacion"))
     throw new ErrorHttp(400, "Indica el código de la credencial.");
   for (const [clave, valor] of filtros) {
@@ -182,16 +135,38 @@ async function consultarVista(nombre, filtros, sesion) {
   return (await pool.query(`SELECT * FROM ${nombre}${donde}`, valores)).rows;
 }
 
+const leerParams = (params, datos) => params.map((p) => {
+  const valor = datos.get(p.replace("*", "")) || null;
+  if (p[0] === "*" && valor === null) throw new ErrorHttp(400, `Falta el dato: ${p.slice(1)}.`);
+  return valor;
+});
+
 async function ejecutarConsulta(nombre, datos, sesion) {
   if (!Object.hasOwn(CONSULTAS, nombre)) throw new ErrorHttp(404, "Consulta desconocida.");
   const { roles, params, sql } = CONSULTAS[nombre];
   if (roles) exigirRol(sesion, roles);
-  const valores = params.map((p) => {
-    const valor = datos.get(p.replace("*", "")) || null;
-    if (p[0] === "*" && valor === null) throw new ErrorHttp(400, `Falta el dato: ${p.slice(1)}.`);
-    return valor;
-  });
-  return (await pool.query(sql, valores)).rows;
+  return (await pool.query(sql, leerParams(params, datos))).rows;
+}
+
+// Una página de una tabla: la base busca, filtra, ordena (ORDER BY) y corta (LIMIT y OFFSET).
+async function consultarTabla(nombre, datos, sesion) {
+  if (!Object.hasOwn(TABLAS, nombre)) throw new ErrorHttp(404, "Tabla desconocida.");
+  const tabla = TABLAS[nombre];
+  if (tabla.roles) exigirRol(sesion, tabla.roles);
+  const valores = leerParams(tabla.params ?? [], datos);
+  const permiso = tabla.vista ? condicionPermiso(tabla.vista, sesion, valores) : "";
+  let sql;
+  try {
+    sql = armarTabla(tabla, datos, valores, permiso);
+  } catch (err) {
+    throw err instanceof RangeError ? new ErrorHttp(400, err.message) : err;
+  }
+  const entero = (v, porDefecto) => Math.max(1, Math.min(parseInt(v, 10) || porDefecto, 1e6));
+  const tamano = Math.min(entero(datos.get("tamano"), 10), 100);
+  const total = Number((await pool.query(sql.total, valores)).rows[0].total);
+  const pagina = Math.min(entero(datos.get("pagina"), 1), Math.max(1, Math.ceil(total / tamano)));
+  const { rows } = await pool.query(sql.pagina(tamano, (pagina - 1) * tamano), valores);
+  return { total, pagina, claves: rows.map((r) => r.k) };
 }
 
 // Ejecuta todas las llamadas en una sola transacción: se guardan todas o ninguna.
@@ -205,14 +180,19 @@ async function ejecutarProcs(llamadas, sesion) {
     const valores = [...antes(sesion), ...args].map((v) => (v === "" || v == null ? null : String(v)));
     const pos = CONTRASENA[nombre];
     if (pos !== undefined && valores[pos]) valores[pos] = hash(valores[pos]);
-    return [`CALL ${nombre}(${valores.map((_, i) => `$${i + 1}`).join(", ")})`, valores];
+    return [`CALL ${nombre}(${valores.map((_, i) => `$${i + 1}`).join(", ")})`, valores, nombre];
   });
   const cliente = await pool.connect();
+  let actual = "";
   try {
     await cliente.query("BEGIN");
-    for (const [sql, valores] of listas) await cliente.query(sql, valores);
+    for (const [sql, valores, nombre] of listas) {
+      actual = nombre;
+      await cliente.query(sql, valores);
+    }
     await cliente.query("COMMIT");
   } catch (err) {
+    err.procedimiento = actual;
     await cliente.query("ROLLBACK").catch(() => {});
     throw err;
   } finally {
@@ -257,6 +237,8 @@ const servidor = http.createServer(async (req, res) => {
       responder(200, { ok: true, filas: await consultarVista(url.pathname.slice(11), url.searchParams, leerSesion(req)) });
     } else if (ruta.startsWith("GET /api/consulta/")) {
       responder(200, { ok: true, filas: await ejecutarConsulta(url.pathname.slice(14), url.searchParams, leerSesion(req)) });
+    } else if (ruta.startsWith("GET /api/tabla/")) {
+      responder(200, { ok: true, ...(await consultarTabla(url.pathname.slice(11), url.searchParams, leerSesion(req))) });
     } else if (ruta === "POST /api/proc") {
       await ejecutarProcs((await leerCuerpo(req)).llamadas, leerSesion(req));
       responder(200, { ok: true });
@@ -266,10 +248,12 @@ const servidor = http.createServer(async (req, res) => {
       responder(200, { ok: true }, { "Set-Cookie": cookie("", 0) });
     } else throw new ErrorHttp(404, "No existe.");
   } catch (err) {
-    // Los errores con severidad vienen de PostgreSQL: su mensaje se devuelve tal cual.
-    const deLaBase = err.severity === "ERROR";
-    if (!err.estado && !deLaBase) console.error(err);
-    const mensaje = err.estado || deLaBase ? err.message : "No hay conexión con la base de datos.";
+    // Los errores con código de PostgreSQL de cinco caracteres se traducen; el original queda en la consola.
+    const deLaBase = /^[0-9A-Z]{5}$/.test(err.code ?? "") && "routine" in err;
+    if (deLaBase && err.code !== "P0001") console.error(`base de datos: ${err.code} ${err.message}`);
+    else if (!err.estado && !deLaBase) console.error(err);
+    const mensaje = err.estado ? err.message
+      : deLaBase ? traducir(err, err.procedimiento) : "No hay conexión con la base de datos.";
     responder(err.estado ?? (deLaBase ? 400 : 500), { ok: false, error: mensaje });
   }
 });
