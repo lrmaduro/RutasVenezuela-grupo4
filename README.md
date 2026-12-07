@@ -20,6 +20,9 @@ RutasVenezuela-grupo4/
 └── web/                            # Aplicación web
     ├── .env.example                # Plantilla de configuración
     ├── server.js                   # Servidor: entrega la interfaz y consulta la base
+    ├── consultas.js                # Consultas con parámetros
+    ├── tablas.js                   # Búsqueda, orden y paginado de las tablas
+    ├── errores.js                  # Mensajes de error en español
     ├── public/app.html             # Interfaz web
     └── scripts/                    # Carga y verificación de la base (db:setup, db:check)
 ```

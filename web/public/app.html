@@ -2086,6 +2086,7 @@
           SERVS = [],
           TIPOLOGIAS = [],
           HIST = [],
+          MIS_RUTAS = [],
           GUIAS = [],
           ACTORES = {},
           VALIDADORES = [],
@@ -2112,7 +2113,12 @@
           Vencido: "",
         };
         const SEV_BADGE = { Bajo: "b-blue", Medio: "b-amber", Crítico: "b-red" };
-        const INC_BADGE = { Preliminar: "b-sun", Activo: "b-red", Resuelto: "b-green" };
+        const INC_BADGE = {
+          Preliminar: "b-sun",
+          Activo: "b-red",
+          Vencida: "",
+          Resuelto: "b-green",
+        };
 
         /* ================= Estado ================= */
         const S = {
@@ -2142,6 +2148,7 @@
           },
           calc: { ruta: "", tip: "", max: 5, desde: "ini", lat: "", lon: "", clave: "" },
           paradaRuta: "",
+          miRuta: "",
           exp: { q: "", sort: "desc", vig: true },
           credTab: "mis",
           valCode: "",
@@ -2275,12 +2282,23 @@
           ]);
           return { ...v[0], acc: acc.map((x) => x.accesibilidad) };
         }
-        // Una lectura por reporte. P son los parámetros que filtra la base; los demás se
-        // filtran en la tabla (repRows).
+        // Parámetros de cada reporte que forman parte de su consulta.
+        const PAR_REP = {
+          afluencia: (P) => ({ desde: P.desde || "", hasta: P.hasta || "" }),
+          conservacion: () => ({}),
+          demanda: (P) => ({
+            desde: P.desde || "",
+            hasta: P.hasta || "",
+            estado_credencial: (P.st || "").toLowerCase(),
+          }),
+        };
+        // Una lectura por reporte, con todas sus filas: de ellas salen los totales, las
+        // opciones de los filtros y el CSV. La tabla pide a la base cada página.
         const LEER_REP = {
           afluencia: async (P) =>
-            (await consulta("rep01_afluencia", { desde: P.desde || "", hasta: P.hasta || "" })).map(
+            (await consulta("rep01_afluencia", PAR_REP.afluencia(P))).map(
               (r) => ({
+                k: [r.tipo, r.estado, r.municipio, r.parroquia, r.nombre].join("|"),
                 e: r.estado,
                 m: r.municipio,
                 p: r.parroquia || "",
@@ -2296,6 +2314,7 @@
             ),
           conservacion: async () =>
             (await vista("vr02_conservacion_hitos")).map((r) => ({
+              k: [r.estado, r.municipio, r.parroquia, r.hito].join("|"),
               h: r.hito,
               p: r.parroquia,
               m: r.municipio,
@@ -2310,12 +2329,9 @@
             })),
           demanda: async (P) =>
             (
-              await consulta("rep03_demanda", {
-                desde: P.desde || "",
-                hasta: P.hasta || "",
-                estado_credencial: (P.st || "").toLowerCase(),
-              })
+              await consulta("rep03_demanda", PAR_REP.demanda(P))
             ).map((r) => ({
+              k: [r.tipo, r.nombre, r.parroquia, r.municipio, r.estado, r.comercio].join("|"),
               tipo: r.tipo,
               s: r.nombre,
               com: r.comercio || "",
@@ -2346,6 +2362,7 @@
         }
         async function cargar() {
           const d = new Date();
+          CARGA++;
           TODAY = [d.getFullYear(), d.getMonth() + 1, d.getDate()]
             .map((n) => String(n).padStart(2, "0"))
             .join("-");
@@ -2364,7 +2381,7 @@
             va_experiencia_hito va_experiencia_servicio va_incidencia va_evaluacion va_credencial vc01_ficha_hito
             vc01_horario_hito vc02_rutas_categoria`
               .split(/\s+/)
-              .concat(S.actor.rol === "visitante" ? "va_historial" : []);
+              .concat(S.actor.rol === "visitante" ? ["va_historial", "va_mis_rutas"] : []);
           await Promise.all(nombres.map(async (n) => (V[n] = await vista(n))));
           const por = (nombre, clave) => {
             const g = agrupar(V[nombre], clave);
@@ -2396,7 +2413,7 @@
               e: h.estado,
               m: h.municipio,
               p: h.parroquia,
-              cat: unicos(g.map((r) => r.categoria)),
+              cat: unicos(g.map((r) => r.categoria)).sort(),
               op: may(h.estado_operativo),
               elev: numero(h.elevacion),
               ll: [numero(h.latitud), numero(h.longitud)],
@@ -2512,6 +2529,19 @@
             };
           });
 
+          MIS_RUTAS = [...agrupar(V.va_mis_rutas || [], kLugar)].map(([k, g]) => ({
+            k,
+            n: g[0].nombre,
+            e: g[0].estado,
+            m: g[0].municipio,
+            dif: may(g[0].nivel_dificultad) || "—",
+            dur: Math.round(numero(g[0].duracion_estimada) / 6) / 10,
+            el: g.length,
+            sec: g.sort(orden),
+            hitos: rHitos(k).map(kHito),
+            modos: rModos(k).map((x) => x.nombre_modalidad),
+          }));
+
           const vModos = por("va_via_modalidad", kVia),
             vTri = por("va_via_tridimensionalidad", kVia);
           VIAS = V.va_via.map((v) => ({
@@ -2617,7 +2647,7 @@
               prorroga: !!r.fecha_prorroga,
               justif: r.justificacion,
               sev: may(r.severidad),
-              st: may(r.estado),
+              st: may(r.estado_mostrado),
               por: r.reporta_institucion
                 ? "Ente público · " + r.reporta_institucion
                 : r.reporta_guia
@@ -2646,6 +2676,7 @@
                 k = ruta ? kLugar(r) : [r.estado, r.municipio, r.parroquia, r.nombre].join("|");
               return {
                 id: JSON.stringify([r.tipo, k, r.fecha_hora]),
+                kBase: [r.tipo, k, r.fecha_hora].join("|"),
                 fh: r.fecha_hora.slice(0, 16),
                 tipo: ruta ? "Ruta completada" : "Paso por hito",
                 ref: r.nombre,
@@ -2834,6 +2865,8 @@
               ...modos.map((m) => proc("sp_agregar_modalidad_ruta", ...ruta, m)),
             ];
           },
+          rutaHito: (d) => [proc("sp_agregar_hito_ruta", ...partir(d.ruta, 3), ...partir(d.hito, 4))],
+          rutaModo: (d) => [proc("sp_agregar_modalidad_ruta", ...partir(d.ruta, 3), d.modo)],
           perfilSave: (d) => {
             const rol = S.actor.rol;
             if (rol === "visitante")
@@ -2925,6 +2958,7 @@
             "Rutas",
             [
               ["disenar", "Diseñar ruta", "route"],
+              ["misrutas", "Mis rutas", "file", ["visitante"]],
               ["curadas", "Rutas curadas", "list"],
               ["calculador", "Calculador de tiempos", "clock"],
               ["recomendaciones", "Recomendaciones", "spark", ["visitante"]],
@@ -3007,9 +3041,13 @@
           modalOnOk = null;
         }
 
-        /* ================= Tabla genérica (búsqueda, búsqueda avanzada, orden, paginado) ================= */
+        /* ================= Tabla genérica (búsqueda, búsqueda avanzada, orden, paginado) =================
+           La base busca, filtra, ordena y pagina (/api/tabla): responde el total y las claves de una
+           página, y aquí se dibujan esas filas. cfg: tabla (nombre en el servidor, si no es el id),
+           par (parámetros), igual y lista (filtros de la pantalla) y clave (la de la fila en la base). */
         const T = {},
           TC = {};
+        let CARGA = 0; // cambia al recargar los datos, para volver a pedir las tablas
         function dataTable(id, cfg) {
           TC[id] = cfg;
           const st =
@@ -3022,44 +3060,12 @@
               size: cfg.size || 5,
               adv: false,
               f: {},
+              pedido: "",
+              total: 0,
+              claves: null,
+              error: "",
             });
-          const txt = (r, c) => (c.text ? c.text(r) : r[c.key]);
-          let rows = cfg.rows.filter(
-            (r) => !st.q || cfg.cols.some((c) => norm(txt(r, c)).includes(norm(st.q))),
-          );
-          rows = rows.filter((r) =>
-            Object.entries(st.f).every(([k, v]) => {
-              if (!v) return true;
-              const c = cfg.cols.find((x) => x.key === k);
-              return norm(txt(r, c)).includes(norm(v));
-            }),
-          );
-          if (st.sort) {
-            const c = cfg.cols.find((x) => x.key === st.sort);
-            rows = rows.slice().sort((a, b) => {
-              const va = c.sortv ? c.sortv(a) : txt(a, c),
-                vb = c.sortv ? c.sortv(b) : txt(b, c);
-              return (
-                (typeof va === "number" && typeof vb === "number"
-                  ? va - vb
-                  : String(va).localeCompare(String(vb), "es", { numeric: true })) * st.dir
-              );
-            });
-          }
-          const total = rows.length,
-            pages = Math.max(1, Math.ceil(total / st.size));
-          st.page = Math.min(Math.max(1, st.page), pages);
-          const from = (st.page - 1) * st.size,
-            view = rows.slice(from, from + st.size);
-          const sel = cfg.sel ? cfg.sel() : null;
-          const sizes = cfg.sizes || [5, 10, 25];
-          const pgBtns = [];
-          const win = Math.min(pages, 3);
-          let start = Math.max(1, Math.min(st.page - 1, pages - win + 1));
-          for (let p = start; p < start + win; p++)
-            pgBtns.push(
-              `<button class="pg" data-t="${id}" data-page="${p}" ${p === st.page ? 'aria-current="page"' : ""}>${p}</button>`,
-            );
+          pedirTabla(id);
           return `<div class="dt">
     <div class="dt-bar">
       <div class="dt-search">${ic("search")}<input class="input" id="q-${id}" data-tq="${id}" type="search" placeholder="Buscar en todas las columnas…" value="${esc(st.q)}" aria-label="Buscar en la tabla"></div>
@@ -3077,7 +3083,63 @@
       <div class="field" style="align-self:end"><button class="btn btn-ghost" data-tclear="${id}">Limpiar filtros</button></div></div>`
         : ""
     }
-    <div class="dt-scroll"><table>
+    <div id="dt-${id}" style="display:contents">${filasTabla(id)}</div>
+  </div>`;
+        }
+        async function pedirTabla(id) {
+          const st = T[id],
+            cfg = TC[id],
+            datos = new URLSearchParams(cfg.par);
+          const poner = (pre, o) =>
+            Object.entries(o || {}).forEach(([k, v]) => v && datos.set(pre + k, v));
+          // Solo cuentan las columnas visibles: algunas dependen del rol o de un filtro.
+          const cols = cfg.cols.filter((c) => c.label && !c.noFilter).map((c) => c.key);
+          poner("e.", cfg.igual);
+          poner("l.", cfg.lista);
+          cols.forEach((k) => st.f[k] && datos.set("b." + k, st.f[k]));
+          poner("", { q: st.q, dir: st.dir, tamano: st.size, cols });
+          if (cols.includes(st.sort)) datos.set("orden", st.sort);
+          const url = `/api/tabla/${cfg.tabla || id}?${datos}`,
+            pedido = () => `${CARGA} ${cfg.rows.length > 0} ${st.page} ${url}`;
+          if (st.pedido === pedido()) return;
+          const este = (st.pedido = pedido());
+          let r = { total: 0, pagina: 1, claves: [] },
+            error = "";
+          if (cfg.rows.length)
+            try {
+              r = await api(`${url}&pagina=${st.page}`);
+            } catch (e) {
+              error = e.message;
+            }
+          if (st.pedido !== este) return;
+          Object.assign(st, { total: r.total, page: r.pagina, claves: r.claves, error });
+          st.pedido = pedido();
+          const caja = document.getElementById("dt-" + id);
+          if (caja) caja.innerHTML = filasTabla(id);
+        }
+        function filasTabla(id) {
+          const st = T[id],
+            cfg = TC[id],
+            clave = cfg.clave || cfg.key,
+            porClave = new Map(cfg.rows.map((r) => [clave(r), r])),
+            view = (st.claves || []).map((k) => porClave.get(k)).filter(Boolean),
+            total = st.total,
+            pages = Math.max(1, Math.ceil(total / st.size)),
+            from = (st.page - 1) * st.size,
+            vacio = !st.claves
+              ? "Cargando…"
+              : esc(st.error) ||
+                "Sin resultados para esta búsqueda. Prueba con otro término o limpia los filtros.";
+          const sel = cfg.sel ? cfg.sel() : null;
+          const sizes = cfg.sizes || [5, 10, 25];
+          const pgBtns = [];
+          const win = Math.min(pages, 3);
+          let start = Math.max(1, Math.min(st.page - 1, pages - win + 1));
+          for (let p = start; p < start + win; p++)
+            pgBtns.push(
+              `<button class="pg" data-t="${id}" data-page="${p}" ${p === st.page ? 'aria-current="page"' : ""}>${p}</button>`,
+            );
+          return `<div class="dt-scroll"><table>
       <thead><tr>${cfg.cols.map((c) => `<th class="${c.num ? "n" : ""}" ${st.sort === c.key ? `aria-sort="${st.dir > 0 ? "ascending" : "descending"}"` : ""}>${c.nosort ? esc(c.label) : `<button data-t="${id}" data-sort="${c.key}">${esc(c.label)} <span class="arr">${st.sort === c.key ? (st.dir > 0 ? "▲" : "▼") : "↕"}</span></button>`}</th>`).join("")}</tr></thead>
       <tbody>${
         view.length
@@ -3087,7 +3149,7 @@
                 return `<tr class="${cfg.onRow ? "click" : ""} ${sel === k ? "sel" : ""}" ${cfg.onRow ? `data-row="${id}" data-key="${esc(k)}" tabindex="0"` : ""}>${cfg.cols.map((c) => `<td class="${c.num ? "n num" : ""}">${c.render ? c.render(r) : esc(r[c.key])}</td>`).join("")}</tr>`;
               })
               .join("")
-          : `<tr><td colspan="${cfg.cols.length}"><div class="empty">Sin resultados para esta búsqueda. Prueba con otro término o limpia los filtros.</div></td></tr>`
+          : `<tr><td colspan="${cfg.cols.length}"><div class="empty">${vacio}</div></td></tr>`
       }</tbody>
     </table></div>
     <div class="dt-foot"><span class="num">${total ? `${from + 1}–${from + view.length} de ${total} registros` : "0 registros"}</span>
@@ -3096,8 +3158,7 @@
         <button class="pg" data-t="${id}" data-page="${st.page - 1}" ${st.page === 1 ? "disabled" : ""} aria-label="Anterior">‹</button>
         ${pgBtns.join("")}
         <button class="pg" data-t="${id}" data-page="${st.page + 1}" ${st.page === pages ? "disabled" : ""} aria-label="Siguiente">›</button>
-        <button class="pg" data-t="${id}" data-page="${pages}" ${st.page === pages ? "disabled" : ""} aria-label="Última página">»</button></div></div>
-  </div>`;
+        <button class="pg" data-t="${id}" data-page="${pages}" ${st.page === pages ? "disabled" : ""} aria-label="Última página">»</button></div></div>`;
         }
 
         /* ================= Pantallas ================= */
@@ -3123,8 +3184,8 @@
               (!S.fPar || h.p === S.fPar) &&
               (!S.fCat || h.cat.includes(S.fCat)),
           );
-          const h = HITOS.find((x) => x.k === S.hito) || rows[0] || HITOS[0];
-          if (!h) return head("Explorador de hitos", "No hay hitos registrados en la base.");
+          const h = rows.find((x) => x.k === S.hito) || rows[0];
+          if (!HITOS.length) return head("Explorador de hitos", "No hay hitos registrados en la base.");
           return (
             head(
               "Explorador de hitos",
@@ -3139,8 +3200,10 @@
   <div class="cols-main">
     <div class="panel">${dataTable("hitos", {
       rows,
+      igual: { e: S.fEstado, m: S.fMun, p: S.fPar },
+      lista: { cats: S.fCat },
       key: (r) => r.k,
-      sel: () => h.k,
+      sel: () => h?.k,
       onRow: (k) => {
         S.hito = k;
         render(false);
@@ -3152,14 +3215,17 @@
         {
           key: "cat",
           label: "Categorías",
-          text: (r) => r.cat.join(", "),
           render: (r) => esc(r.cat.join(", ")),
         },
         { key: "op", label: "Estado operativo", render: (r) => opBadge(r.op) },
         { key: "elev", label: "Elev. (m)", num: 1, render: (r) => nf(r.elev) },
       ],
     })}</div>
-    <aside class="panel swap" key="${esc(h.k)}">
+    ${h ? fichaHito(h) : '<aside class="panel"><div class="empty">Ningún hito cumple esos filtros.</div></aside>'}
+  </div>`
+          );
+        };
+        const fichaHito = (h) => `<aside class="panel swap" key="${esc(h.k)}">
       <h2 style="font-size:1.25rem;margin-bottom:4px">${esc(h.n)}</h2>
       <div class="muted" style="font-size:.78rem;margin-bottom:10px">${esc(h.p)} · ${esc(h.m)} · ${esc(h.e)}</div>
       <div class="chips" style="margin-bottom:12px">${opBadge(h.op)}${h.cat.map((c) => `<span class="badge">${esc(c)}</span>`).join("")}${h.acc ? `<span class="badge b-blue">${ic("access")}Libre acceso</span>` : ""}</div>
@@ -3178,10 +3244,7 @@
               .join("")}</ul>`
           : '<p class="muted" style="margin:0;font-size:.78rem">No hay paradas registradas en el radio.</p>'
       }
-    </aside>
-  </div>`
-          );
-        };
+    </aside>`;
 
         SCREENS.paradas = () => {
           const p = PARADAS.find((x) => x.c === S.parada) || PARADAS[0];
@@ -3199,6 +3262,8 @@
             `<div class="panel" style="margin-bottom:16px"><div class="filters"><div class="field"><label for="pa-r">Paradas de la ruta</label><select class="select" id="pa-r" data-act="paRuta">${opt("", S.paradaRuta, "Todas las paradas")}${RUTAS.filter((r) => r.paradas.length).map((r) => opt(r.k, S.paradaRuta, `${r.n} · ${r.o}`)).join("")}</select></div></div></div>
   <div class="cols-main">
     <div class="panel">${dataTable("paradas", {
+      tabla: S.paradaRuta ? "paradas_ruta" : "paradas",
+      igual: S.paradaRuta ? { ruta: S.paradaRuta } : {},
       rows: S.paradaRuta ? PARADAS.filter((x) => enRuta.some((v) => v.c === x.c)) : PARADAS,
       key: (r) => r.c,
       sel: () => S.parada,
@@ -3222,7 +3287,6 @@
               {
                 key: "tr",
                 label: "Transbordo",
-                text: (r) => (puede(r.c) ? "Sí" : "No"),
                 render: (r) =>
                   `<span class="hab ${puede(r.c) ? "si" : "no"}">${puede(r.c) ? "Sí" : "No"}</span>`,
               },
@@ -3281,6 +3345,13 @@
           AR_CERCA = cerca;
           if (S.route === "ar") render(false);
         }
+        // Mismos rangos que fn_distancia_km (RR-05). Devuelve el mensaje o "" si el origen es válido.
+        function arError() {
+          const malo = (v, max) => v === "" || !(Math.abs(Number(v)) <= max);
+          if (malo(S.ar.lat, 90)) return "La latitud debe ser un número entre -90 y 90.";
+          if (malo(S.ar.lon, 180)) return "La longitud debe ser un número entre -180 y 180.";
+          return "";
+        }
         function arComputed() {
           const o = [Number(S.ar.lat) || 0, Number(S.ar.lon) || 0];
           return AR_RES.filter((r) => AR_CERCA.has(r.c)).map((r) => {
@@ -3301,7 +3372,11 @@
               "No hay anclajes de recursos 3D registrados en la base.",
             );
           const clave = [S.ar.lat, S.ar.lon, S.ar.elev, S.ar.radio].join("|");
-          if (S.ar.clave !== clave) buscarAnclajes(clave);
+          const error = arError();
+          if (error) {
+            S.ar.clave = "";
+            AR_CERCA = new Map();
+          } else if (S.ar.clave !== clave) buscarAnclajes(clave);
           const res = arComputed();
           const sel = res.find((r) => r.c === S.ar.sel) || res[0] || { ...AR_RES[0], brg: 0 };
           const act = res.filter((r) => r.act).length;
@@ -3329,7 +3404,7 @@
       <div class="phone"><div class="cam" id="cam">
         <div class="sky-layer" id="sky" style="transform:translateX(${(-(S.ar.az - 180) / 360) * 30}%)">${blds.map(([l, w, h]) => `<div class="bld" style="left:${l}%;width:${w / 2.2}%;height:${h}%"></div>`).join("")}</div>
         <div id="anchors">${anchorsHTML(res)}</div>
-        <div class="hud top"><span>lat ${Number(S.ar.lat).toFixed(5)}</span><span>lon ${Number(S.ar.lon).toFixed(5)}</span><span id="az-hud">${S.ar.az}°</span></div>
+        <div class="hud top"><span>lat ${error ? "—" : Number(S.ar.lat).toFixed(5)}</span><span>lon ${error ? "—" : Number(S.ar.lon).toFixed(5)}</span><span id="az-hud">${S.ar.az}°</span></div>
         <div class="reticle"></div>
         <div class="hud bot"><span id="act-hud">${act} ${act === 1 ? "ancla activa" : "anclas activas"}</span><span>Gira hacia ${Math.round(sel.brg)}°</span></div>
       </div></div>
@@ -3342,11 +3417,12 @@
         <div class="field"><label for="ar-lon">Longitud</label><input class="input num" id="ar-lon" data-ar="lon" value="${esc(S.ar.lon)}" inputmode="decimal"></div>
         <div class="field"><label for="ar-el">Elevación (m)</label><input class="input num" id="ar-el" data-ar="elev" value="${esc(S.ar.elev)}" inputmode="decimal"></div>
         <div class="field"><label for="ar-ra">Distancia máxima (m)</label><input class="input num" id="ar-ra" data-ar="radio" value="${esc(S.ar.radio)}" inputmode="decimal" placeholder="Sin límite"></div></div>
+        ${error ? `<div id="ar-error" style="margin-top:10px">${alertBox("Posición no válida", error, "", "warn")}</div>` : ""}
         <p class="hint" style="margin:8px 0 0">La base calcula la distancia a partir de latitud y longitud decimales; no se usan tipos espaciales del gestor.</p></div>
       <div class="panel swap"><h2>Parámetros de anclaje · <span class="code">${esc(sel.c)}</span></h2><p class="muted" style="margin:-4px 0 10px;font-size:.76rem">Hito: ${esc(sel.n)}${sel.links && sel.links.length ? " · " + sel.links.map((l) => `<a href="${esc(l)}" target="_blank" rel="noopener noreferrer">${esc(l)}</a>`).join(" · ") : ""}</p>
         <div class="tiles"><div class="tile"><small>Latitud</small><b>${sel.ll[0].toFixed(6)}</b></div><div class="tile"><small>Longitud</small><b>${sel.ll[1].toFixed(6)}</b></div><div class="tile"><small>Altitud s/ suelo</small><b>${nf(sel.alt, 1)} m</b></div><div class="tile"><small>Azimut</small><b>${sel.az}°</b></div>
         <div class="tile"><small>Inclinación</small><b>${sel.inc}°</b></div><div class="tile"><small>Rotación</small><b>${sel.rot}°</b></div><div class="tile"><small>Radio de activación</small><b>${sel.radio} m</b></div><div class="tile"><small>Escala</small><b>${nf(sel.esc, 2)}×</b></div></div></div>
-      <div class="panel"><h2>Recursos cercanos</h2><div id="ar-table">${arTable(res)}</div></div>
+      <div class="panel"><h2>Recursos cercanos</h2><div id="ar-table">${error ? '<div class="empty">Corrige la posición de origen para buscar recursos.</div>' : arTable(res)}</div></div>
     </div>
   </div>`
           );
@@ -3364,6 +3440,12 @@
         function arTable(res) {
           return dataTable("ar", {
             rows: res,
+            par: {
+              latitud: S.ar.lat,
+              longitud: S.ar.lon,
+              elevacion: S.ar.elev,
+              radio: S.ar.radio,
+            },
             key: (r) => r.c,
             sel: () => S.ar.sel,
             onRow: (k) => {
@@ -3383,7 +3465,6 @@
                 label: "Distancia",
                 num: 1,
                 render: (r) => fmtDist(r.dist),
-                text: (r) => Math.round(r.dist),
               },
               {
                 key: "dif",
@@ -3394,7 +3475,6 @@
               {
                 key: "act",
                 label: "Estado",
-                text: (r) => (r.act ? "Activa" : "Fuera de radio"),
                 render: (r) =>
                   r.act
                     ? '<span class="badge dot b-green">Activa</span>'
@@ -3404,6 +3484,15 @@
           });
         }
 
+        // Cambia de paso. Una ruta tiene al menos dos hitos: sin ellos no se pasa del paso 2.
+        function wizIr(paso) {
+          if (paso > 2 && S.wiz.hitos.length < 2) {
+            toast("Elige al menos dos hitos para la ruta.", "alert");
+            paso = 2;
+          }
+          S.wiz.step = Math.min(4, paso);
+          render(false);
+        }
         function wizCalc() {
           const pts = S.wiz.hitos.map((k) => HITOS.find((h) => h.k === k)).filter(Boolean);
           let dist = 0;
@@ -3444,7 +3533,7 @@
       <p class="hint" style="font-size:.76rem;margin:0">La ruta se identifica por su nombre junto con el municipio y estado de origen. El primer hito debe estar en ese municipio: de él se toma el origen al guardar.</p></div>`;
           if (w.step === 2) {
             const avail = HITOS.filter((h) => h.e === w.estado);
-            body = `<p class="hint" style="margin:0 0 10px;font-size:.76rem">Hitos de ${esc(w.estado)}. El primero que marques es el inicio de la ruta.</p><div class="pick-list">${avail
+            body = `<p class="hint" style="margin:0 0 10px;font-size:.76rem">Hitos de ${esc(w.estado)}. Elige al menos dos; el primero que marques es el inicio de la ruta.</p><div class="pick-list">${avail
               .map((h) => {
                 return `<label class="pick"><input type="checkbox" data-pick="${esc(h.k)}" ${w.hitos.includes(h.k) ? "checked" : ""}><span style="flex:1;min-width:0"><b style="font-size:.8rem">${esc(h.n)}</b><br><span class="muted" style="font-size:.7rem">${esc(h.p)} · ${esc(h.m)} · ${esc(h.cat.join(", "))}</span></span>${opBadge(h.op)}</label>`;
               })
@@ -3461,7 +3550,7 @@
       <button class="btn btn-sm" data-move="${i}" data-dir="-1" ${i === 0 ? "disabled" : ""} aria-label="Subir">${ic("up")}</button><button class="btn btn-sm" data-move="${i}" data-dir="1" ${i === c.pts.length - 1 ? "disabled" : ""} aria-label="Bajar">${ic("down")}</button></li>`,
                   )
                   .join("")}</ol>`
-              : '<div class="empty">Elige al menos un hito en el paso anterior.</div>';
+              : '<div class="empty">Elige al menos dos hitos en el paso anterior.</div>';
           if (w.step === 4)
             body = `<div class="grid"><div class="field"><span class="lbl">Preferencias de transporte</span><div class="chips">${MODS.map(
               (x) => x.n,
@@ -3490,6 +3579,62 @@
           );
         };
 
+        SCREENS.misrutas = () => {
+          const titulo = head(
+            "Mis rutas",
+            "Rutas dinámicas que diseñaste, con sus hitos y paradas en orden.",
+          );
+          if (!MIS_RUTAS.length)
+            return (
+              titulo +
+              `<div class="panel"><div class="empty">Todavía no tienes rutas.<br><button class="btn btn-primary" style="margin-top:12px" data-go="disenar">Diseñar ruta</button></div></div>`
+            );
+          const sel = MIS_RUTAS.find((r) => r.k === S.miRuta) || MIS_RUTAS[0];
+          const hitos = HITOS.filter((h) => !sel.hitos.includes(h.k)),
+            modos = MODS.filter((m) => !sel.modos.includes(m.n));
+          const agregar = (id, label, opciones, act) =>
+            `<div class="field" style="margin-top:12px"><label for="${id}">${label}</label><div style="display:flex;gap:8px"><select class="select" id="${id}" style="flex:1;min-width:0">${opciones}</select><button class="btn" type="button" data-act="${act}" value="${esc(sel.k)}" ${opciones ? "" : "disabled"}>Agregar</button></div></div>`;
+          return (
+            titulo +
+            `<div class="cols-main">
+    <div class="panel">${dataTable("misrutas", {
+      rows: MIS_RUTAS,
+      key: (r) => r.k,
+      sel: () => sel.k,
+      onRow: (k) => {
+        S.miRuta = k;
+        render(false);
+      },
+      sort: "n",
+      cols: [
+        { key: "n", label: "Ruta", render: (r) => `<b>${esc(r.n)}</b>` },
+        { key: "e", label: "Estado" },
+        { key: "m", label: "Municipio" },
+        {
+          key: "dif",
+          label: "Dificultad",
+          render: (r) => `<span class="badge ${DIF_BADGE[r.dif] || ""}">${esc(r.dif)}</span>`,
+        },
+        {
+          key: "dur",
+          label: "Duración",
+          num: 1,
+          render: (r) => (r.dur ? nf(r.dur, r.dur % 1 ? 1 : 0) + " h" : "—"),
+        },
+        { key: "el", label: "Hitos y paradas", num: 1 },
+      ],
+    })}</div>
+    <aside class="panel swap" id="mi-ruta"><h2 style="margin-bottom:2px">${esc(sel.n)}</h2>
+      <p class="muted" style="margin:0 0 12px;font-size:.76rem">${esc(sel.m)}, ${esc(sel.e)}</p>
+      <ol class="proc">${sel.sec.map((x) => `<li><span class="n">${x.orden}</span><span>${esc(x.elemento)} <span class="muted">· ${x.tipo_elemento}</span></span></li>`).join("")}</ol>
+      <h3>Modalidades preferidas</h3><div class="chips">${sel.modos.map((m) => `<span class="badge b-blue">${esc(may(m))}</span>`).join("")}</div>
+      ${agregar("mr-h", "Agregar un hito al final", hitos.map((h) => opt(h.k, "", `${h.n} · ${h.m}`)).join(""), "mrHito")}
+      ${agregar("mr-m", "Agregar una modalidad", modos.map((m) => opt(m.n, "", may(m.n))).join(""), "mrModo")}
+    </aside>
+  </div>`
+          );
+        };
+
         SCREENS.curadas = () =>
           head(
             "Rutas curadas",
@@ -3514,7 +3659,6 @@
               {
                 key: "dif",
                 label: "Dificultad",
-                sortv: (r) => ["Baja", "Media", "Alta"].indexOf(r.dif),
                 render: (r) => `<span class="badge ${DIF_BADGE[r.dif] || ""}">${esc(r.dif)}</span>`,
               },
               { key: "rec", label: "Recorridos", num: 1, render: (r) => nf(r.rec) },
@@ -3590,6 +3734,14 @@
     <p class="hint" style="margin:10px 0 0">Origen: ${pos ? `${esc(c.lat)}, ${esc(c.lon)}` : ini ? `${esc(ini.n)} (primer hito de la ruta)` : "—"}. Distancia en línea recta y velocidad media de 30 km/h.</p></div>
   <div class="panel">${dataTable("calc", {
     rows: SERV_RUTA,
+    par: {
+      estado: partir(c.ruta, 3)[0],
+      municipio: partir(c.ruta, 3)[1],
+      ruta: partir(c.ruta, 3)[2],
+      tipologia: c.tip,
+      distancia_maxima: c.max,
+      ...(pos && { latitud: c.lat, longitud: c.lon }),
+    },
     key: (r) => r.k,
     sort: "min",
     size: 10,
@@ -3805,6 +3957,7 @@
     <div class="panel"><div class="tiles" style="margin-bottom:14px"><div class="tile"><small>Calificación</small><b>${nf(avg("cal"), 1)}</b> ${stars(Math.round(avg("cal")))}</div><div class="tile"><small>Seguridad percibida</small><b>${nf(avg("seg"), 1)}</b> ${stars(Math.round(avg("seg")))}</div><div class="tile"><small>Reseñas</small><b>${rows.length}</b></div></div>
       ${dataTable("resenas", {
         rows,
+        igual: { r: S.res.ruta },
         key: (r) => r.id,
         sort: "f",
         dir: -1,
@@ -3882,14 +4035,14 @@
           const prelim = INCS.filter((i) => i.st === "Preliminar").length,
             act = INCS.filter((i) => i.st === "Activo");
           const crit = act.filter((i) => i.sev === "Crítico").length,
-            venc = act.filter((i) => i.res < TODAY).length;
+            venc = INCS.filter((i) => i.st === "Vencida").length;
           const sel = INCS.find((i) => i.c === S.verSel);
           return (
             head(
               "Verificación de incidencias",
               "Revisa reportes preliminares, ratifica su severidad y gestiona prórrogas y cierres.",
             ) +
-            `<div class="kpis"><div class="kpi"><small>Preliminares por revisar</small><b>${prelim}</b></div><div class="kpi"><small>Activos</small><b>${act.length}</b></div><div class="kpi"><small>Críticas activas</small><b class="t-red">${crit}</b></div><div class="kpi"><small>Vencidas sin prórroga</small><b class="t-amber">${venc}</b></div></div>
+            `<div class="kpis"><div class="kpi"><small>Preliminares por revisar</small><b>${prelim}</b></div><div class="kpi"><small>Activos</small><b>${act.length}</b></div><div class="kpi"><small>Críticas activas</small><b class="t-red">${crit}</b></div><div class="kpi"><small>Vencidas</small><b class="t-amber">${venc}</b></div></div>
   <div class="cols-main">
     <div class="panel">${dataTable("ver", {
       rows: INCS,
@@ -3902,11 +4055,16 @@
       sort: "det",
       dir: -1,
       cols: [
-        { key: "c", label: "N.º reporte", render: (r) => `<span class="code">${r.c}</span>` },
+        { key: "c", label: "N.º", render: (r) => `<span class="code">${r.c}</span>` },
         { key: "a", label: "Afecta" },
-        { key: "tipo", label: "Tipo afección" },
+        { key: "tipo", label: "Tipo" },
         { key: "inc", label: "Incidencia" },
-        { key: "det", label: "Detección", num: 1 },
+        {
+          key: "det",
+          label: "Detección",
+          num: 1,
+          render: (r) => r.det.replace(" ", "<br>"),
+        },
         {
           key: "sev",
           label: "Severidad",
@@ -3931,7 +4089,7 @@
           ? `<div class="field" style="margin-top:14px"><label for="v-sev">Ratificar severidad</label><select class="select" id="v-sev">${["Bajo", "Medio", "Crítico"].map((s) => opt(s, sel.sev)).join("")}</select></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
         ${sel.st === "Preliminar" ? `<button class="btn btn-primary" data-act="vConfirm">Confirmar y activar</button><button class="btn" data-act="vReject">Descartar</button>` : ""}
-        ${sel.st === "Activo" ? `<button class="btn" data-act="vExtend">Otorgar prórroga +7 días</button><button class="btn btn-primary" data-act="vClose">Cerrar incidencia</button>` : ""}</div>`
+        ${["Activo", "Vencida"].includes(sel.st) ? `<button class="btn" data-act="vExtend">Otorgar prórroga +7 días</button><button class="btn btn-primary" data-act="vClose">Cerrar incidencia</button>` : ""}</div>`
           : '<p class="t-green" style="margin:14px 0 0;font-weight:600">Cerrada formalmente por la autoridad.</p>'
       }`
         : '<div class="empty">Selecciona un reporte para revisarlo.</div>'
@@ -4238,14 +4396,12 @@
         {
           key: "m",
           label: "Municipio",
-          text: (r) => `${r.m}, ${r.e}`,
           render: (r) => esc(r.m + ", " + r.e),
         },
         { key: "tipo", label: "Tipo", render: (r) => esc(cap1(r.tipo)) },
         {
           key: "modos",
           label: "Modalidades",
-          text: (r) => r.modos.join(" · "),
           render: (r) => esc(r.modos.join(" · ")),
         },
         {
@@ -4262,12 +4418,12 @@
       <div class="filters"><div class="field"><label for="vf-e">Estado</label><select class="select" id="vf-e" data-act="vEstado">${estOpts.map((o) => opt(o, d.e)).join("")}</select></div>
         <div class="field"><label for="vf-m">Municipio</label><select class="select" id="vf-m">${munOpts.map((o) => opt(o, d.m)).join("")}</select></div></div>
       <div class="field"><label for="vf-n">Nombre de la vía</label><input class="input" id="vf-n" value="${esc(d.n)}"><span class="hint">La vía se localiza en un municipio: su nombre es único dentro de él.</span></div>
-      <div class="filters"><div class="field"><label for="vf-t">Tipo de vía</label><select class="select" id="vf-t">${["avenida", "bulevar", "calle", "carretera", "línea de cable", "línea de metro", "muelle", "paseo", "sendero"].map((o) => opt(o, d.tipo, cap1(o))).join("")}</select></div>
+      <div class="filters"><div class="field"><label for="vf-t">Tipo de vía</label><select class="select" id="vf-t">${["autopista", "avenida", "bulevar", "calle", "carretera", "línea de cable", "línea de metro", "muelle", "paseo", "sendero"].map((o) => opt(o, d.tipo, cap1(o))).join("")}</select></div>
         <div class="field"><label for="vf-te">Condición del terreno</label><select class="select" id="vf-te">${["adoquín", "asfalto", "aérea", "concreto", "empedrado", "subterráneo", "tierra"].map((o) => opt(o, d.terreno, cap1(o))).join("")}</select></div></div>
       <div class="field"><span class="lbl">Modos de recorrido permitidos</span><div class="chips">${MODS.map((m) => `<label class="chip"><input type="checkbox" data-vm="${esc(m.n)}" ${d.modos.includes(m.n) ? "checked" : ""}>${esc(m.n)}</label>`).join("")}</div><span class="hint">Del catálogo de modalidades. Marca al menos una.</span></div>
       <div class="field"><span class="lbl">Tridimensionalidad</span><div class="chips">${["desnivel pronunciado", "escalinata", "pasarela peatonal", "paso de montaña", "paso elevado", "puente", "túnel"].map((m) => `<label class="chip"><input type="checkbox" data-vt="${m}" ${d.tri.includes(m) ? "checked" : ""}>${cap1(m)}</label>`).join("")}</div></div>
       <div class="field"><label for="vf-s">Estado de habilitación</label><select class="select" id="vf-s" data-act="vRead">${["Habilitada", "Cierre total por mantenimiento"].map((o) => opt(o, d.st)).join("")}</select></div>
-      ${d.st !== "Habilitada" ? alertBox("Vía cerrada", "Las paradas que usan esta vía dejan de estar habilitadas para transbordo.", "", "warn") : ""}
+      ${d.st !== "Habilitada" ? alertBox("Vía cerrada", "Las paradas activas que se queden sin otra vía habilitada pasan a «en mantenimiento». Las rutas que comparten esta vía con una parada dejan de ofrecerla como transbordo. Al reabrir la vía, las paradas no se reactivan solas.", "", "warn") : ""}
       <div class="form-actions">${isNew ? "<span></span>" : `<button class="btn btn-danger" type="button" data-act="vDel">Eliminar vía</button>`}<span style="display:flex;gap:8px"><button class="btn" type="button" data-act="vReset">Descartar</button><button class="btn btn-primary" type="submit">Guardar</button></span></div>
     </form></div>`
           );
@@ -4317,7 +4473,6 @@
           {
             key: "u",
             label: "En uso por",
-            text: (r) => modUse(r.n).txt,
             render: (r) => esc(modUse(r.n).txt),
           },
           { key: "a", label: "", nosort: 1, noFilter: 1, render: (r) => acts("m", r.n) },
@@ -4336,8 +4491,6 @@
           {
             key: "u",
             label: "En uso por",
-            text: (r) =>
-              r.vis || r.guias ? `${nf(r.vis)} visitantes · ${nf(r.guias)} guías` : "Sin uso",
             render: (r) =>
               r.vis || r.guias
                 ? esc(`${nf(r.vis)} visitantes · ${nf(r.guias)} guías`)
@@ -4370,6 +4523,7 @@
             `<div class="cols-main">
     <div class="panel">${dataTable("srv", {
       rows: SERVS,
+      igual: { rif: S.actor.id[0] },
       key: (r) => r.n,
       sel: () => s.sel,
       onRow: (k) => {
@@ -4385,14 +4539,12 @@
           key: "exps",
           label: "Experiencias",
           num: 1,
-          text: (r) => r.exps.length,
           render: (r) => nf(r.exps.length),
         },
         {
           key: "em",
           label: "Credenciales",
           num: 1,
-          text: (r) => r.em,
           render: (r) => (r.em ? `${nf(r.em)} emitidas` : '<span class="muted">—</span>'),
         },
       ],
@@ -4434,18 +4586,18 @@
         };
         SCREENS.historial = () => {
           const hs = S.hist,
-            rutasOk = uniq(HIST.filter((x) => x.tipo === "Ruta completada").map((x) => x.ref));
+            rutasOk = uniq(HIST.filter((x) => x.tipo === "Ruta completada").map((x) => x.code));
           const hitosVis = uniq(
             HIST.filter((x) => x.tipo === "Paso por hito").map((x) => x.ref),
           ).length;
           const last = HIST.map((x) => x.fh)
             .sort()
             .pop();
-          const byRoute = rutasOk.map((n) => {
-            const e = HIST.filter((x) => x.ref === n && x.tipo === "Ruta completada");
+          const byRoute = rutasOk.map((code) => {
+            const e = HIST.filter((x) => x.code === code);
             return {
-              n,
-              code: e[0].code,
+              n: e[0].ref,
+              code,
               sub: e[0].sub,
               veces: e.length,
               ult: e
@@ -4459,6 +4611,7 @@
               ? dataTable("hist", {
                   rows: HIST,
                   key: (r) => r.id,
+                  clave: (r) => r.kBase,
                   sort: "fh",
                   dir: -1,
                   size: 5,
@@ -4474,7 +4627,6 @@
                     {
                       key: "ref",
                       label: "Ruta o hito",
-                      text: (r) => r.ref + " " + r.sub,
                       render: (r) =>
                         `<b>${esc(r.ref)}</b><br><span class="muted" style="font-size:.7rem">${esc(r.sub)}</span>`,
                     },
@@ -4490,7 +4642,7 @@
                 })
               : dataTable("histr", {
                   rows: byRoute,
-                  key: (r) => r.n,
+                  key: (r) => r.code,
                   sort: "ult",
                   dir: -1,
                   size: 5,
@@ -4498,7 +4650,6 @@
                     {
                       key: "n",
                       label: "Ruta",
-                      text: (r) => r.n + " " + r.sub,
                       render: (r) =>
                         `<b>${esc(r.n)}</b><br><span class="muted" style="font-size:.7rem">${esc(r.sub)}</span>`,
                     },
@@ -4704,7 +4855,12 @@
                 { key: "e", label: "Estado" },
                 { key: "m", label: "Municipio" },
                 { key: "p", label: "Parroquia", render: (r) => esc(r.p || "—") },
-                { key: "tipo", label: "Tipo", render: (r) => esc(unir(r.tipo, r.tr.toLowerCase())) },
+                {
+                  key: "tipo",
+                  label: "Tipo",
+                  text: (r) => unir(r.tipo, r.tr.toLowerCase()),
+                  render: (r) => esc(unir(r.tipo, r.tr.toLowerCase())),
+                },
                 { key: "h", label: "Hito o ruta", render: (r) => `<b>${esc(r.h)}</b>` },
                 { key: "v", label: "Pasos o recorridos", num: 1, render: (r) => nf(r.v) },
                 { key: "vd", label: "Visitantes distintos", num: 1, render: (r) => nf(r.vd) },
@@ -4770,7 +4926,8 @@
         };
         // Parámetros de cada reporte: [columna, rótulo, opciones]. Opciones: base (lo
         // filtra la base), fecha, valores (lista fija), lista (la columna trae varios
-        // valores separados por «; ») y filtro (comparación propia).
+        // valores separados por «; »), filtro (comparación propia) y min (la base lo guarda
+        // en minúsculas).
         const RANGO = (que) => [
           ["desde", que + " desde", { base: 1, fecha: 1 }],
           ["hasta", que + " hasta", { base: 1, fecha: 1 }],
@@ -4810,7 +4967,7 @@
             code: "RF-REP-02",
             short: "Estado de conservación",
             params: [
-              ["op", "Estado operativo"],
+              ["op", "Estado operativo", { min: 1 }],
               ["e", "Estado"],
               ["m", "Municipio"],
               ["p", "Parroquia"],
@@ -4820,6 +4977,8 @@
                 "Severidad mínima",
                 {
                   valores: ["Bajo", "Medio", "Crítico"],
+                  lista: 1,
+                  min: 1,
                   filtro: (r, v) =>
                     r.crit + (v !== "Crítico" ? r.medio : 0) + (v === "Bajo" ? r.bajo : 0) > 0,
                 },
@@ -4882,6 +5041,16 @@
             ),
           );
         };
+        // Los mismos filtros, para que los aplique la base en la tabla.
+        const repFiltros = (key, enLaLista) =>
+          Object.fromEntries(
+            REPMETA[key].params
+              .filter(([, , o]) => !o?.base && !!o?.lista === enLaLista)
+              .map(([k, , o]) => {
+                const v = (S.repP[key] || {})[k] || "";
+                return [k, o?.min ? v.toLowerCase() : v];
+              }),
+          );
         // Campo de un parámetro. Las opciones salen del reporte sin filtrar.
         function repCampo(key, [k, l, o = {}], valor) {
           const attr = `id="rp-${k}" data-act="repP" data-k="${k}"`;
@@ -4930,7 +5099,7 @@
             `<div class="kpi ${k.sm ? "sm" : ""}"><small>${k.l}</small><b>${k.v}</b><span class="muted">${k.s || ""}</span></div>`,
         )
         .join("")}</div>
-      ${dataTable("rep-" + key, { rows, key: (r) => JSON.stringify(r), cols: R.cols, size: 10, sizes: [10, 25, 50] })}
+      ${dataTable("rep-" + key, { rows, par: PAR_REP[key](P), igual: repFiltros(key, false), lista: repFiltros(key, true), key: (r) => r.k, cols: R.cols, size: 10, sizes: [10, 25, 50] })}
       ${R.src ? `<p class="rep-src">Fuente de datos: ${R.src}</p>` : ""}</div></div>`
           );
         };
@@ -5119,14 +5288,18 @@
             S.wiz.step = Math.max(1, S.wiz.step - 1);
             render(false);
           },
-          wNext: () => {
-            S.wiz.step = Math.min(4, S.wiz.step + 1);
-            render(false);
-          },
+          wNext: () => wizIr(S.wiz.step + 1),
           wSave: async () => {
             const w = S.wiz;
             if (S.role !== "visitante")
               return toast("Las rutas dinámicas las crean los visitantes.", "lock");
+            if (!w.nombre.trim()) {
+              toast("Escribe el nombre de la ruta.", "alert");
+              return wizIr(1);
+            }
+            if (w.hitos.length < 2) return wizIr(4);
+            if (!w.modos.length)
+              return toast("Elige al menos una preferencia de transporte.", "alert");
             const c = wizCalc();
             const r = await hacer(
               "rutaSave",
@@ -5148,6 +5321,10 @@
               render(false);
             }
           },
+          mrHito: (ruta) =>
+            hacer("rutaHito", { ruta, hito: $("#mr-h").value }, "Hito agregado al final de la ruta."),
+          mrModo: (ruta) =>
+            hacer("rutaModo", { ruta, modo: $("#mr-m").value }, "Modalidad agregada a la ruta."),
           cCampo: (v, el) => {
             S.calc[el.dataset.k] = v.trim().replace(",", ".");
             if (el.dataset.k === "ruta") {
@@ -5784,11 +5961,11 @@
               st.dir = 1;
             }
             st.page = 1;
-            return render(false);
+            return pedirTabla(d.t);
           }
           if (d.page) {
             T[d.t].page = +d.page;
-            return render(false);
+            return pedirTabla(d.t);
           }
           if (d.tadv) {
             T[d.tadv].adv = !T[d.tadv].adv;
@@ -5809,9 +5986,7 @@
             return TC[d.row].onRow(d.key);
           }
           if (d.step) {
-            const n = +d.step;
-            S.wiz.step = n;
-            return render(false);
+            return wizIr(+d.step);
           }
           if (d.move != null) {
             const i = +d.move,
@@ -5917,7 +6092,7 @@
           if (d.tsize) {
             T[d.tsize].size = +el.value;
             T[d.tsize].page = 1;
-            return render(false);
+            return pedirTabla(d.tsize);
           }
           if (d.act && ACT[d.act] && el.tagName !== "BUTTON") return ACT[d.act](el.value, el);
           if (d.pick) {
@@ -5952,14 +6127,14 @@
             T[d.tq].q = el.value;
             T[d.tq].page = 1;
             clearTimeout(qTimer);
-            qTimer = setTimeout(() => render(false), 120);
+            qTimer = setTimeout(() => pedirTabla(d.tq), 120);
             return;
           }
           if (d.tf) {
             T[d.tf].f[d.k] = el.value;
             T[d.tf].page = 1;
             clearTimeout(qTimer);
-            qTimer = setTimeout(() => render(false), 160);
+            qTimer = setTimeout(() => pedirTabla(d.tf), 160);
             return;
           }
           if (d.w) {
@@ -6075,6 +6250,7 @@
             const n = $("#i-n"),
               det = $("#i-d").value,
               res = $("#i-r").value;
+            if (!res) return toast("Indica la fecha estimada de resolución.", "alert");
             const datos = {
               tipo: S.inc.tipo,
               clave: $("#i-a").value,
@@ -6102,6 +6278,8 @@
           }
           if (f.id === "res-form") {
             const o = $("#r-o");
+            if (!S.res.cal || !S.res.seg)
+              return toast("Marca la calificación y el índice de seguridad, de 1 a 5.", "alert");
             hacer(
               "resena",
               { destino: S.res.ruta, cal: S.res.cal, seg: S.res.seg, op: o.value.trim() },

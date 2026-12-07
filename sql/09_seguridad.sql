@@ -158,7 +158,7 @@ GRANT EXECUTE ON FUNCTION fn_validar_credencial TO rol_comercio, rol_guia, rol_a
 -- con la sesión iniciada.
 GRANT SELECT
    ON va_sesion, va_perfil_visitante, va_perfil_accesibilidad, va_perfil_comercio, va_perfil_institucion,
-      va_historial, va_credencial
+      va_mis_rutas, va_historial, va_credencial
    TO rol_app;
 
 -- -----------------------------------------------------------------------------

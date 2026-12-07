@@ -6,7 +6,7 @@
 --  cada una trae un ejemplo de uso. Si el parámetro es una posición libre (C03 y
 --  C05), el cálculo va en la consulta que ejecuta web/server.js sobre la vista.
 --  Las vistas no muestran contraseñas. Las que tienen datos de un actor
---  (va_perfil_*, va_historial, va_credencial) las filtra el servidor con la
+--  (va_perfil_*, va_mis_rutas, va_historial, va_credencial) las filtra el servidor con la
 --  sesión iniciada.
 -- =============================================================================
 
@@ -180,7 +180,8 @@ SELECT t.ruta_estado, t.ruta_municipio, t.ruta_nombre, v.codigo_terminal, v.via_
 -- comparten con ella (RR-14, RR-15 y RR-44). Está habilitada para transbordo si la
 -- parada está activa y esa vía está habilitada y sin incidencias vigentes. Si
 -- comparten varias vías sale una fila por vía; si no comparten ninguna, la vía
--- sale NULL y la parada no está habilitada.
+-- sale NULL y la parada no está habilitada. Una vía compartida con cierre total
+-- nunca habilita el transbordo (RR-15).
 -- Uso: SELECT * FROM vc06_paradas_ruta WHERE ruta_nombre = 'Ruta Colonial de Coro';
 -- Autor: Carlota
 CREATE VIEW vc06_paradas_ruta AS
@@ -357,6 +358,29 @@ SELECT ruta_estado, ruta_municipio, ruta_nombre, nombre_modalidad
   FROM prefiere
  ORDER BY nombre_modalidad;
 
+-- Rutas dinámicas con su autor y su secuencia (RR-21): una fila por hito o parada,
+-- en orden. El servidor la filtra con el documento del visitante en sesión.
+-- Autor: Carlota
+CREATE VIEW va_mis_rutas AS
+SELECT d.tipo_doc_autor, d.num_doc_autor, r.nombre_estado AS estado, r.nombre_municipio AS municipio, r.nombre,
+       r.nivel_dificultad, r.duracion_estimada, i.orden, 'Hito' AS tipo_elemento, i.hito_nombre AS elemento,
+       NULL AS codigo_terminal
+  FROM dinamica d
+  JOIN ruta r
+    ON r.nombre_estado = d.ruta_estado AND r.nombre_municipio = d.ruta_municipio AND r.nombre = d.ruta_nombre
+  JOIN incluye_hito i
+    ON i.ruta_estado = d.ruta_estado AND i.ruta_municipio = d.ruta_municipio AND i.ruta_nombre = d.ruta_nombre
+UNION ALL
+SELECT d.tipo_doc_autor, d.num_doc_autor, r.nombre_estado, r.nombre_municipio, r.nombre,
+       r.nivel_dificultad, r.duracion_estimada, i.orden, 'Parada', p.nombre, p.codigo_terminal
+  FROM dinamica d
+  JOIN ruta r
+    ON r.nombre_estado = d.ruta_estado AND r.nombre_municipio = d.ruta_municipio AND r.nombre = d.ruta_nombre
+  JOIN incluye_parada i
+    ON i.ruta_estado = d.ruta_estado AND i.ruta_municipio = d.ruta_municipio AND i.ruta_nombre = d.ruta_nombre
+  JOIN parada p ON p.codigo_terminal = i.codigo_terminal
+ ORDER BY 3, 4, 5, 8;
+
 -- Autor: Carlota
 CREATE VIEW va_ruta_guia AS
 SELECT ruta_estado, ruta_municipio, ruta_nombre, guia_registro, guia_licencia
@@ -502,11 +526,18 @@ SELECT c.codigo_verificacion, c.fecha_hora_visita, c.monto_abonado, c.cantidad_b
 -- -----------------------------------------------------------------------------
 -- 2.7 Incidencias y evaluaciones
 -- -----------------------------------------------------------------------------
--- No muestra el documento del visitante que reporta.
+-- No muestra el documento del visitante que reporta. estado_mostrado dice «vencida»
+-- si la incidencia sigue activa y pasó su fecha límite: la prórroga o, si no hay,
+-- la fecha estimada (RR-44).
 -- Autor: Mauricio
 CREATE VIEW va_incidencia AS
 SELECT i.numero_reporte, i.fecha_hora_deteccion, i.fecha_estimada_resolucion, i.fecha_prorroga, i.justificacion,
-       i.narrativa, i.estado, i.severidad, i.hito_estado, i.hito_municipio, i.hito_parroquia, i.hito_nombre,
+       i.narrativa, i.estado,
+       CASE WHEN i.estado = 'activo' AND i.fecha_prorroga < CURRENT_DATE THEN 'vencida'   -- excepción: CURRENT_DATE para comparar con hoy
+            WHEN i.estado = 'activo' AND i.fecha_prorroga IS NULL
+             AND i.fecha_estimada_resolucion < CURRENT_DATE THEN 'vencida'   -- excepción: CURRENT_DATE para comparar con hoy
+            ELSE i.estado END AS estado_mostrado,
+       i.severidad, i.hito_estado, i.hito_municipio, i.hito_parroquia, i.hito_nombre,
        i.via_estado, i.via_municipio, i.via_nombre,
        g.num_registro_turistico AS reporta_guia, n.denominacion_oficial AS reporta_institucion,
        iv.denominacion_oficial AS verifica, ic.denominacion_oficial AS cierra
