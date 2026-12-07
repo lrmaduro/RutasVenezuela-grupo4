@@ -1,88 +1,81 @@
-// Crea la base (si no existe) y carga el proyecto SQL de ../sql en el orden de
-// 00_ejecutar_todo.sql: esquema, integridad, datos, consultas y reportes.
+// Crea la base si no existe y carga los scripts 01 a 09 de ../sql, en orden.
 // Vuelve a crear las tablas: los datos se reinician en cada ejecución.
-//
-// Uso: npm run db:setup [-- --con-seguridad] [-- --con-pruebas]
-//   --con-seguridad  ejecuta también 09_seguridad.sql (crea roles en el servidor)
-//   --con-pruebas    ejecuta también 10_pruebas.sql
-// Los archivos cuyo contenido está dentro de un bloque de comentario (partes
-// "comentadas") se activan en memoria; los archivos no se modifican.
-import { readFile } from "node:fs/promises";
-import path from "node:path";
+// Uso: npm run db:setup [-- --con-pruebas]     Autor: Mauricio
+import { readFileSync } from "node:fs";
 import pg from "pg";
 
-const url = process.env.DATABASE_URL;
-if (!url) {
-  console.error("Falta DATABASE_URL en .env.local (ver .env.example).");
+const { DATABASE_ADMIN_URL, DATABASE_URL } = process.env;
+if (!DATABASE_ADMIN_URL || !DATABASE_URL) {
+  console.error("Faltan DATABASE_ADMIN_URL o DATABASE_URL en web/.env (ver .env.example).");
   process.exit(1);
 }
-const args = new Set(process.argv.slice(2));
-const sqlDir = path.resolve(process.cwd(), "..", "sql");
+const SCRIPTS = ["01_drop.sql", "02_create.sql", "03_alter.sql", "04_indices.sql", "05_integridad.sql",
+  "06_insert.sql", "07_consultas.sql", "08_reportes.sql", "09_seguridad.sql"];
+const leer = (f) => readFileSync(new URL(`../../sql/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const destino = new URL(DATABASE_ADMIN_URL);
+const base = decodeURIComponent(destino.pathname.slice(1));
+const app = new URL(DATABASE_URL);
 
-const target = new URL(url);
-const dbName = decodeURIComponent(target.pathname.slice(1));
-if (!/^[a-z_][a-z0-9_]*$/.test(dbName)) {
-  console.error(`Nombre de base no válido: "${dbName}" (usa snake_case).`);
-  process.exit(1);
-}
-const admin = new URL(url);
-admin.pathname = "/postgres";
-
-async function filesInOrder() {
-  const master = await readFile(path.join(sqlDir, "00_ejecutar_todo.sql"), "utf8");
-  return [...master.matchAll(/^\\ir\s+(\S+)/gm)]
-    .map((m) => m[1])
-    .filter((f) => (args.has("--con-seguridad") || !f.includes("seguridad")))
-    .filter((f) => (args.has("--con-pruebas") || !f.includes("pruebas")));
+async function conectar(url) {
+  const cliente = new pg.Client({ connectionString: String(url) });
+  await cliente.connect();
+  return cliente;
 }
 
-// Quita el bloque de comentario que envuelve las partes "comentadas".
-function activate(sql) {
-  const lines = sql.split(/\r?\n/);
-  const open = lines.findIndex((l) => l.trim() === "/*");
-  const close = lines.findLastIndex((l) => l.trim() === "*/");
-  if (open === -1 || close <= open) return { sql, wrapped: false };
-  lines.splice(close, 1);
-  lines.splice(open, 1);
-  return { sql: lines.join("\n"), wrapped: true };
+async function crearBase() {
+  const url = new URL(destino);
+  url.pathname = "/postgres";
+  const c = await conectar(url);
+  const { rowCount } = await c.query("SELECT 1 FROM pg_database WHERE datname = $1", [base]);
+  if (rowCount === 0) await c.query(`CREATE DATABASE ${c.escapeIdentifier(base)}`);
+  console.log(`Base ${base}: ${rowCount === 0 ? "creada" : "ya existía, se recarga"}.`);
+  await c.end();
 }
 
-async function run() {
-  const adminClient = new pg.Client({ connectionString: admin.toString() });
-  await adminClient.connect();
-  const { rowCount } = await adminClient.query("select 1 from pg_database where datname = $1", [dbName]);
-  if (rowCount === 0) {
-    // CREATE DATABASE no admite parámetros; el nombre ya se validó arriba.
-    await adminClient.query(`create database "${dbName}"`);
-    console.log(`Base "${dbName}" creada.`);
-  } else {
-    console.log(`Base "${dbName}" ya existía: se recargan tablas y datos.`);
-  }
-  await adminClient.end();
-
-  const client = new pg.Client({ connectionString: url });
-  await client.connect();
-  await client.query("set client_min_messages = warning");
-  for (const file of await filesInOrder()) {
-    const { sql, wrapped } = activate(await readFile(path.join(sqlDir, 'sql_archivos_completos', file), "utf8"));
+// Si un script falla, la carga se detiene y el error dice cuál fue.
+async function cargar(c) {
+  for (const [i, archivo] of SCRIPTS.entries()) {
     try {
-      await client.query(sql);
+      await c.query(leer(archivo));
     } catch (err) {
-      await client.query("rollback").catch(() => { });
-      throw new Error(`${file}: ${err.message}`);
+      err.message = `${archivo}: ${err.message}`;
+      throw err;
     }
-    console.log(`Cargado ${file}${wrapped ? " (parte comentada, activada)" : ""}.`);
+    console.log(`  ${archivo} cargado (${i + 1} de ${SCRIPTS.length})`);
   }
-  const { rows } = await client.query(
-    "select (select count(*) from hito)::int as hitos, (select count(*) from ruta)::int as rutas, (select count(*) from visitante)::int as visitantes",
-  );
-  console.log(`Listo: ${rows[0].hitos} hitos, ${rows[0].rutas} rutas, ${rows[0].visitantes} visitantes.`);
-  await client.end();
 }
 
-run().catch((err) => {
-  console.error(`Error: ${err.message}`);
-  if (err.code === "28P01") console.error("Autenticación fallida: pon la contraseña de postgres en DATABASE_URL de .env.local.");
-  if (err.code === "ECONNREFUSED") console.error("No hay servidor en ese puerto: revisa que el servicio de PostgreSQL esté encendido.");
+// Cada prueba es un bloque BEGIN … ROLLBACK precedido por «debe fallar» o «debe funcionar».
+async function probar(c) {
+  let mal = 0;
+  const bloques = leer("10_pruebas.sql").split(/^ROLLBACK;$/m).slice(0, -1);
+  for (const bloque of bloques) {
+    const [, titulo] = bloque.match(/^-- (debe .*)$/m);
+    const esperado = titulo.match(/^debe fallar: \S+ \((.*)\)$/)?.[1];
+    const error = await c.query(bloque).then(() => null, (err) => err.message);
+    await c.query("ROLLBACK");
+    const bien = esperado ? error?.includes(esperado) : error === null;
+    if (!bien) mal++;
+    if (!bien) console.error(`  MAL  ${titulo}\n       resultado: ${error ?? "no falló"}`);
+  }
+  console.log(`Pruebas: ${bloques.length - mal} de ${bloques.length} correctas.`);
+  if (mal) process.exitCode = 1;
+}
+
+try {
+  await crearBase();
+  const c = await conectar(destino);
+  await c.query("SET client_min_messages = warning");
+  await cargar(c);
+  // La cuenta de la aplicación toma la contraseña de DATABASE_URL.
+  if (decodeURIComponent(app.username) === "u_app") {
+    await c.query(`ALTER USER u_app WITH PASSWORD ${c.escapeLiteral(decodeURIComponent(app.password))}`);
+  }
+  if (process.argv.includes("--con-pruebas")) await probar(c);
+  await c.end();
+} catch (err) {
+  console.error(`Error: ${err.message || err.code}`);
+  if (err.code === "28P01") console.error("Contraseña rechazada: revisa DATABASE_ADMIN_URL en web/.env.");
+  if (err.code === "ECONNREFUSED") console.error("No hay servidor en ese puerto: revisa que PostgreSQL esté encendido.");
   process.exit(1);
-});
+}
