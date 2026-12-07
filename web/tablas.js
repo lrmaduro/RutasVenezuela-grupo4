@@ -5,6 +5,7 @@
 //   k         clave de la fila; el navegador arma la misma con los datos que ya tiene
 //   textos    columnas de texto: se ordenan sin distinguir tildes ni mayúsculas
 //   numeros   columnas numéricas; «o_x» es el valor con que se ordena la columna x
+//   orden     orden inicial, mientras no se elija una columna
 // Autor: Mauricio
 import { CONSULTAS } from "./consultas.js";
 
@@ -185,6 +186,7 @@ export const TABLAS = {
   "rep-afluencia": {
     ...deConsulta("rep01_afluencia"),
     k: clave("tipo", "estado", "municipio", "parroquia", "nombre"),
+    orden: "t.e, t.m, t.v DESC",
     textos: {
       e: "estado", m: "municipio", p: "parroquia", tipo: "CONCAT(tipo, ' ', tipo_ruta)", h: "nombre",
       dia: "dia_mayor_afluencia", tr: "tipo_ruta", cat: "categorias",
@@ -194,6 +196,7 @@ export const TABLAS = {
   "rep-conservacion": {
     vista: "vr02_conservacion_hitos",
     k: clave("estado", "municipio", "parroquia", "hito"),
+    orden: "t.op, t.crit DESC",
     textos: {
       h: "hito", p: "parroquia", m: "municipio", e: "estado", cat: "categorias", op: "estado_operativo",
       ant: "CAST(CAST(incidencia_mas_antigua AS DATE) AS TEXT)", ev: "eventos_afectados",
@@ -207,11 +210,65 @@ export const TABLAS = {
   "rep-demanda": {
     ...deConsulta("rep03_demanda"),
     k: clave("tipo", "nombre", "parroquia", "municipio", "estado", "comercio"),
+    orden: "t.ben DESC",
     textos: { tipo: "tipo", s: "nombre", com: "comercio", tip: "tipologia", rutas: "rutas" },
     numeros: {
       res: "emitidas", can: "canjeadas", anu: "canceladas", ven: "vencidas", ben: "beneficiarios",
       monto: "monto_abonado", tasa: "tasa_canje",
     },
+  },
+  "rep-severidad": {
+    ...deConsulta("rep04_incidencias"),
+    k: "CAST(numero_reporte AS TEXT)",
+    orden: "t.o_sev DESC, t.dias DESC NULLS LAST, t.c",
+    textos: {
+      f: minutos("fecha_hora_deteccion"), o: "CONCAT(objeto, ' ', tipo_objeto, ' · ', objeto_municipio, ', ', objeto_estado)",
+      g: "CONCAT(generador, ' ', tipo_generador)", sev: "severidad", st: "estado", ver: "institucion_verifica",
+      est: "CAST(fecha_estimada_resolucion AS TEXT)", cie: "institucion_cierra",
+      pro: "CASE WHEN fecha_prorroga IS NOT NULL THEN CONCAT(fecha_prorroga, ' · ', justificacion) END",
+      to: "tipo_objeto", ob: "objeto", tg: "tipo_generador",
+    },
+    numeros: {
+      c: "numero_reporte", dias: "dias_abiertos",
+      o_sev: "CASE severidad WHEN 'bajo' THEN 1 WHEN 'medio' THEN 2 ELSE 3 END",
+    },
+  },
+  "rep-desempeno": {
+    ...deConsulta("rep05_desempeno"),
+    k: clave("estado", "municipio", "ruta"),
+    orden: "t.cal DESC NULLS LAST, t.r",
+    textos: {
+      r: "ruta", o: "CONCAT(municipio, ', ', estado)", tipo: "tipo", dif: "nivel_dificultad", m: "municipio", e: "estado",
+    },
+    numeros: {
+      rec: "recorridos", ev: "evaluaciones_verificadas", cal: "calificacion_promedio", seg: "seguridad_promedio",
+      guias: "guias_adscritos", o_dif: "CASE nivel_dificultad WHEN 'baja' THEN 1 WHEN 'media' THEN 2 WHEN 'alta' THEN 3 END",
+    },
+  },
+  "rep-promos": {
+    vista: "vr06_experiencias",
+    k: clave("titulo", "fecha_activacion"),
+    orden: "t.com, t.ini DESC, t.t",
+    textos: {
+      t: "titulo", ini: "CAST(fecha_activacion AS TEXT)", vence: "CAST(fecha_vencimiento AS TEXT)", vig: "vigencia",
+      com: "comercio", guia: "CONCAT(guia_registro, ' · ', guia_licencia)", ruta: "ruta", hitos: "hitos_incluidos",
+      serv: "servicios_integrados",
+    },
+    numeros: { precio: "precio_total", desc: "porcentaje_descuento", cupo: "cupo_maximo", cal: "calificacion_promedio" },
+  },
+  "rep-paradas": {
+    vista: "vr07_disponibilidad_paradas",
+    k: clave("codigo_terminal", "via_estado", "via_municipio", "via"),
+    orden: "t.mod, t.hab, t.n, t.c, t.via",
+    textos: {
+      c: "codigo_terminal", n: "parada", mod: "modalidad", st: "estado_operativo",
+      hor: `CONCAT(${hora("hora_apertura")}, '–', ${hora("hora_cierre")})`,
+      acc: "CASE WHEN adecuacion_discapacidad THEN 'Sí' ELSE 'No' END", via: "via", vst: "estado_via",
+      hab: "CASE WHEN habilitada_transbordo THEN 'Sí' ELSE 'No' END",
+      ruta: lista("CONCAT(x.ruta_nombre, ' (', x.ruta_municipio, ', ', x.ruta_estado, ')')", "va_ruta_parada x",
+        "x.codigo_terminal = vr07_disponibilidad_paradas.codigo_terminal", "; "),
+    },
+    numeros: { freq: "frecuencia_min", aforo: "aforo_maximo", inc: "incidencias_activas" },
   },
 };
 
@@ -223,7 +280,7 @@ const sinTildes = (x) => `TRANSLATE(LOWER(CAST(${x} AS TEXT)), 'áéíóúüñÁ
 export const normal = (s) => String(s).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
 export function armarTabla(tabla, datos, valores, permiso) {
-  const { vista, de = vista, donde, grupo, k, textos, numeros = {} } = tabla;
+  const { vista, de = vista, donde, grupo, k, orden, textos, numeros = {} } = tabla;
   const existe = (c) => Object.hasOwn(textos, c) || Object.hasOwn(numeros, c);
   const exigir = (c) => { if (!existe(c)) throw new RangeError(`Columna desconocida: ${c}`); return `t."${c}"`; };
   const valor = (v) => `$${valores.push(v)}`;
@@ -245,10 +302,10 @@ export function armarTabla(tabla, datos, valores, permiso) {
   if (q && visibles.length) filtros.push(`(${visibles.map((c) => contiene(c, q)).join(" OR ")})`);
 
   const c = datos.get("orden"), sentido = datos.get("dir") === "-1" ? "DESC" : "ASC";
-  const por = !c ? "" : Object.hasOwn(numeros, `o_${c}`) ? `t."o_${c}"` : Object.hasOwn(numeros, c) ? exigir(c) : sinTildes(exigir(c));
+  const por = !c ? orden : Object.hasOwn(numeros, `o_${c}`) ? `t."o_${c}"` : Object.hasOwn(numeros, c) ? exigir(c) : sinTildes(exigir(c));
   const desde = `FROM (${base}) t${filtros.length ? ` WHERE ${filtros.join(" AND ")}` : ""}`;
   return {
     total: `SELECT COUNT(*) AS total ${desde}`,
-    pagina: (tamano, salto) => `SELECT t.k ${desde} ORDER BY ${por && `${por} ${sentido} NULLS LAST, `}t.k LIMIT ${tamano} OFFSET ${salto}`,
+    pagina: (tamano, salto) => `SELECT t.k ${desde} ORDER BY ${por ? `${c ? `${por} ${sentido} NULLS LAST` : por}, ` : ""}t.k LIMIT ${tamano} OFFSET ${salto}`,
   };
 }

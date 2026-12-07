@@ -14,7 +14,7 @@ RutasVenezuela-grupo4/
 │   ├── 05_integridad.sql           # Triggers, funciones y procedimientos
 │   ├── 06_insert.sql               # Datos de prueba
 │   ├── 07_consultas.sql            # Vistas de las consultas
-│   ├── 08_reportes.sql             # Vistas de los 3 reportes
+│   ├── 08_reportes.sql             # Vistas de los 7 reportes
 │   ├── 09_seguridad.sql            # Roles, cuentas y privilegios
 │   └── 10_pruebas.sql              # Pruebas
 └── web/                            # Aplicación web

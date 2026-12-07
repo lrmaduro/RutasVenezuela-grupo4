@@ -14,7 +14,7 @@
 CREATE INDEX idx_hito_nombre_upper   -- excepción: CREATE INDEX (diseño físico)
     ON hito (UPPER(nombre));
 
--- Incidencias activas y vencidas (vistas vr02 y vc06): filtran
+-- Incidencias activas y vencidas (vistas vr02, vr07 y vc06): filtran
 -- por estado y comparan la fecha estimada de resolución. Índice compuesto con
 -- estado como prefijo izquierdo, porque es la columna de igualdad (Práctica,
 -- caso 4).

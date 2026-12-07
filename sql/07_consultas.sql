@@ -22,7 +22,7 @@ SELECT numero_reporte, severidad, fecha_hora_deteccion, hito_estado, hito_munici
      OR fecha_prorroga >= CURRENT_DATE);   -- excepción: CURRENT_DATE para comparar con hoy
 
 -- Vías adyacentes a cada parada, su estado y sus incidencias vigentes. La usan
--- vc06 y fn_parada_habilitada.
+-- vc06, vr07 y fn_parada_habilitada.
 -- Autor: Carlota
 CREATE VIEW v_parada_via AS
 SELECT a.codigo_terminal, a.via_estado, a.via_municipio, a.via_nombre, v.estado_habilitacion,

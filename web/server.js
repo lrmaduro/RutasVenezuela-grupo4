@@ -29,8 +29,8 @@ const PUBLICAS = `va_territorio va_categoria va_modalidad va_idioma va_hito_even
   va_experiencia_hito va_experiencia_servicio va_incidencia va_evaluacion vc01_ficha_hito vc01_horario_hito
   vc02_rutas_categoria vc03_servicios_recorrido vc04_promedio_ruta vc04_valoraciones_ruta vc05_anclajes
   vc06_paradas_ruta vc07_experiencias_vigentes`.split(/\s+/);
-// vr01_afluencia tiene el documento de cada visitante: solo se lee ya contada (CONSULTAS).
-const REPORTES = ["vr02_conservacion_hitos", "vr03_demanda_servicios"];
+const REPORTES = `vr01_afluencia vr02_conservacion_hitos vr03_demanda_servicios vr04_incidencias
+  vr05_desempeno_rutas vr06_experiencias vr07_disponibilidad_paradas`.split(/\s+/);
 const todas = () => [{}];
 const propia = (s) => [{ rol: s.rol, clave1: s.clave1, ...(s.clave2 && { clave2: s.clave2 }) }];
 const documento = (s) => [{ tipo_documento: s.clave1, numero_documento: s.clave2 }];

@@ -23,7 +23,7 @@ export const CONSULTAS = {
            WHERE fn_distancia_km($1, $2, v.latitud, v.longitud) * 1000 <= $4 OR $4 IS NULL
            ORDER BY distancia_m, v.id_recurso_3d, v.hipervinculo`,
   },
-  // Consultas «Uso» de los reportes 01 y 03 (sql/08_reportes.sql)
+  // Consultas «Uso» de los reportes 01, 03, 04 y 05 (sql/08_reportes.sql)
   rep01_afluencia: {
     roles: ["ente"], params: ["desde", "hasta"],
     sql: `SELECT estado, municipio, parroquia, tipo, nombre, tipo_ruta, categorias, COUNT(*) AS visitas,
@@ -46,6 +46,21 @@ export const CONSULTAS = {
              AND (estado_credencial = $3 OR $3 IS NULL)
            GROUP BY tipo, nombre, parroquia, municipio, estado, rif_comercio, comercio, tipologia, rutas
            ORDER BY beneficiarios DESC, nombre`,
+  },
+  rep04_incidencias: {
+    roles: ["ente"], params: ["desde", "hasta"],
+    sql: `SELECT * FROM vr04_incidencias
+           WHERE (fecha_deteccion >= $1 OR $1 IS NULL) AND (fecha_deteccion <= $2 OR $2 IS NULL)`,
+  },
+  rep05_desempeno: {
+    roles: ["ente"], params: ["desde", "hasta"],
+    sql: `SELECT ruta, municipio, estado, tipo, nivel_dificultad, recorridos,
+                 COUNT(codigo_resena) AS evaluaciones_verificadas, AVG(calificacion) AS calificacion_promedio,
+                 AVG(indice_seguridad) AS seguridad_promedio, guias_adscritos
+            FROM vr05_desempeno_rutas
+           WHERE (fecha_emision >= $1 OR $1 IS NULL) AND (fecha_emision <= $2 OR $2 IS NULL)
+           GROUP BY ruta, municipio, estado, tipo, nivel_dificultad, recorridos, guias_adscritos
+           ORDER BY COUNT(codigo_resena) = 0, calificacion_promedio DESC, ruta`,
   },
   // Observatorio: visitas por día y estado
   visitas_por_dia: {
