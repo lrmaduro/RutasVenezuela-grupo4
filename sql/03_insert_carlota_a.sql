@@ -1,11 +1,4 @@
--- =============================================================================
---  PARTE DE CARLOTA (comentada)
---  Todo el contenido de este archivo está dentro de un bloque de comentario para
---  que el gestor no lo ejecute. Para activarlo: borrar la línea que abre el
---  comentario (barra-asterisco, justo debajo de este encabezado) y la línea que
---  lo cierra (asterisco-barra, al final del archivo).
--- =============================================================================
-/*
+
 -- =============================================================================
 --  RutasVenezuela · Carga de datos · Red de movilidad y Rutas
 --  Autor: Carlota
@@ -434,4 +427,3 @@ INSERT INTO adscrito_a (guia_registro, guia_licencia, ruta_estado, ruta_municipi
     ('RNT-2850', 'LG-9050', 'Zulia', 'Maracaibo', 'Ruta Maracucha Histórica');
 
 COMMIT;
-*/
