@@ -27,8 +27,7 @@ const PUBLICAS = `va_territorio va_categoria va_modalidad va_idioma va_hito_even
   vc02_rutas_categoria vc03_servicios_recorrido vc04_promedio_ruta vc04_valoraciones_ruta vc05_anclajes
   vc06_paradas_ruta vc07_experiencias_vigentes`.split(/\s+/);
 // vr01_afluencia tiene el documento de cada visitante: solo se lee ya contada (CONSULTAS).
-const REPORTES = `vr02_conservacion_hitos vr03_demanda_servicios vr04_incidencias
-  vr05_desempeno_rutas vr06_experiencias vr07_disponibilidad_paradas`.split(/\s+/);
+const REPORTES = ["vr02_conservacion_hitos", "vr03_demanda_servicios"];
 const todas = () => [{}];
 const propia = (s) => [{ rol: s.rol, clave1: s.clave1, ...(s.clave2 && { clave2: s.clave2 }) }];
 const documento = (s) => [{ tipo_documento: s.clave1, numero_documento: s.clave2 }];
@@ -74,7 +73,7 @@ const CONSULTAS = {
            WHERE fn_distancia_km($1, $2, v.latitud, v.longitud) * 1000 <= $4 OR $4 IS NULL
            ORDER BY distancia_m, v.id_recurso_3d, v.hipervinculo`,
   },
-  // Consultas «Uso» de los reportes 01, 03 y 05 (sql/08_reportes.sql)
+  // Consultas «Uso» de los reportes 01 y 03 (sql/08_reportes.sql)
   rep01_afluencia: {
     roles: ["ente"], params: ["desde", "hasta"],
     sql: `SELECT estado, municipio, parroquia, tipo, nombre, tipo_ruta, categorias, COUNT(*) AS visitas,
@@ -97,16 +96,6 @@ const CONSULTAS = {
              AND (estado_credencial = $3 OR $3 IS NULL)
            GROUP BY tipo, nombre, parroquia, municipio, estado, rif_comercio, comercio, tipologia, rutas
            ORDER BY beneficiarios DESC, nombre`,
-  },
-  rep05_desempeno: {
-    roles: ["ente"], params: ["desde", "hasta"],
-    sql: `SELECT ruta, municipio, estado, tipo, nivel_dificultad, recorridos,
-                 COUNT(codigo_resena) AS evaluaciones_verificadas, AVG(calificacion) AS calificacion_promedio,
-                 AVG(indice_seguridad) AS seguridad_promedio, guias_adscritos
-            FROM vr05_desempeno_rutas
-           WHERE (fecha_emision >= $1 OR $1 IS NULL) AND (fecha_emision <= $2 OR $2 IS NULL)
-           GROUP BY ruta, municipio, estado, tipo, nivel_dificultad, recorridos, guias_adscritos
-           ORDER BY COUNT(codigo_resena) = 0, calificacion_promedio DESC, ruta`,
   },
   // Observatorio: visitas por día y estado
   visitas_por_dia: {

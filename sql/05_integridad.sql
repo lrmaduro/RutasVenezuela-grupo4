@@ -1962,7 +1962,7 @@ BEGIN
     RETURN p_km * 60 / v_velocidad_kmh;
 END $$;
 
--- RF-VA-06 y RF-REP-07: una parada está habilitada para transbordo si está activa
+-- RF-VA-06: una parada está habilitada para transbordo si está activa
 -- y tiene al menos una vía adyacente habilitada y sin incidencias vigentes (RR-14,
 -- RR-15 y RR-44). v_parada_via se crea en 07_consultas.sql.
 -- Autor: Carlota
@@ -2065,59 +2065,6 @@ BEGIN
         v_lista := fn_agregar_a_lista(v_lista, v_fila.texto);
     END LOOP;
     RETURN v_lista;
-END $$;
-
--- RF-REP-06: hitos incluidos en una experiencia.
--- Autor: Luis
-CREATE OR REPLACE FUNCTION fn_hitos_experiencia(p_titulo VARCHAR, p_activacion DATE)
-RETURNS VARCHAR LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-DECLARE
-    v_fila  RECORD;
-    v_lista VARCHAR;
-BEGIN
-    FOR v_fila IN SELECT hito_nombre AS texto FROM incluye
-                   WHERE exp_titulo = p_titulo AND exp_fecha_activacion = p_activacion
-                   ORDER BY hito_nombre LOOP
-        v_lista := fn_agregar_a_lista(v_lista, v_fila.texto);
-    END LOOP;
-    RETURN v_lista;
-END $$;
-
--- RF-REP-06: servicios integrados en una experiencia.
--- Autor: Luis
-CREATE OR REPLACE FUNCTION fn_servicios_experiencia(p_titulo VARCHAR, p_activacion DATE)
-RETURNS VARCHAR LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-DECLARE
-    v_fila  RECORD;
-    v_lista VARCHAR;
-BEGIN
-    FOR v_fila IN SELECT nombre_servicio AS texto FROM integra
-                   WHERE exp_titulo = p_titulo AND exp_fecha_activacion = p_activacion
-                   ORDER BY nombre_servicio LOOP
-        v_lista := fn_agregar_a_lista(v_lista, v_fila.texto);
-    END LOOP;
-    RETURN v_lista;
-END $$;
-
--- RF-REP-06: vigencia de una experiencia en la fecha de hoy.
--- Autor: Luis
-CREATE OR REPLACE FUNCTION fn_vigencia(p_activacion DATE, p_vencimiento DATE)
-RETURNS VARCHAR LANGUAGE plpgsql AS $$
-BEGIN
-    IF p_activacion > CURRENT_DATE THEN RETURN 'por activar';   -- excepción: CURRENT_DATE para comparar con hoy
-    ELSIF p_vencimiento < CURRENT_DATE THEN RETURN 'vencida';   -- excepción: CURRENT_DATE para comparar con hoy
-    END IF;
-    RETURN 'vigente';
-END $$;
-
--- RF-REP-04: días que lleva abierta una incidencia, desde la detección hasta hoy.
--- Las resueltas devuelven NULL: el modelo no guarda la fecha de cierre.
--- Autor: Mauricio
-CREATE OR REPLACE FUNCTION fn_dias_abiertos(p_deteccion TIMESTAMP, p_estado VARCHAR)
-RETURNS INTEGER LANGUAGE plpgsql AS $$
-BEGIN
-    IF p_estado = 'resuelto' THEN RETURN NULL; END IF;
-    RETURN CURRENT_DATE - CAST(p_deteccion AS DATE);   -- excepción: CURRENT_DATE y CAST a DATE para restar días
 END $$;
 
 -- RF-REP-01: día de la semana con más visitas de un hito o de una ruta entre dos

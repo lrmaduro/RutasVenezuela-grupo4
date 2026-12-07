@@ -1615,7 +1615,7 @@
         }
       }
 
-      /* ---------- Pantallas nuevas (Figma 15–21) y reportes 05–07 ---------- */
+      /* ---------- Pantallas nuevas (Figma 15–21) ---------- */
       .cols-3 {
         display: grid;
         gap: 16px;
@@ -1891,109 +1891,10 @@
         font-size: 0.7rem;
         color: var(--ink-3);
       }
-      .chart-box {
-        border: 1px solid var(--line);
-        border-radius: var(--r-sm);
-        padding: 12px;
-        margin-bottom: 14px;
-        overflow-x: auto;
-      }
-      .chart-box h3 {
-        margin: 0 0 8px;
-        font-size: 0.85rem;
-      }
-      .chart-box svg {
-        min-width: 480px;
-      }
-      .lg {
-        display: flex;
-        gap: 14px;
-        flex-wrap: wrap;
-        font-size: 0.7rem;
-        color: var(--ink-2);
-        margin-bottom: 8px;
-      }
-      .lg i {
-        display: inline-block;
-        width: 9px;
-        height: 9px;
-        border-radius: 50%;
-        margin-right: 5px;
-      }
-      .gantt {
-        --gl: 170px;
-        position: relative;
-        min-width: 520px;
-      }
-      .g-head,
-      .g-row {
-        display: grid;
-        grid-template-columns: var(--gl) minmax(0, 1fr);
-        align-items: center;
-        gap: 10px;
-      }
-      .g-head .months {
-        display: grid;
-        grid-template-columns: repeat(13, 1fr);
-        font-size: 0.62rem;
-        color: var(--ink-3);
-        text-align: left;
-      }
-      .g-row {
-        padding: 4px 0;
-        font-size: 0.72rem;
-      }
-      .g-l {
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      .g-track {
-        position: relative;
-        height: 9px;
-        background: var(--gray-soft);
-        border-radius: 99px;
-      }
-      .g-bar {
-        position: absolute;
-        top: 0;
-        bottom: 0;
-        border-radius: 99px;
-        background: var(--ink-3);
-      }
-      .g-bar.v {
-        background: var(--green);
-      }
-      .g-bar.p {
-        background: var(--blue);
-      }
-      .g-today {
-        position: absolute;
-        top: 18px;
-        bottom: 0;
-        width: 0;
-        border-left: 1.5px dashed var(--red);
-        left: calc(var(--gl) + 10px + (100% - var(--gl) - 10px) * var(--p) / 100);
-      }
-      .g-today span {
-        position: absolute;
-        top: -16px;
-        left: -14px;
-        font-size: 0.6rem;
-        color: var(--red-text);
-        font-weight: 700;
-      }
       .via-list {
         display: grid;
         gap: 3px;
         font-size: 0.72rem;
-      }
-      .sub-tbl {
-        margin-top: 14px;
-      }
-      .sub-tbl h3 {
-        font-size: 0.85rem;
-        margin: 0 0 8px;
       }
       .hab {
         display: inline-block;
@@ -2020,10 +1921,6 @@
       }
       .dt td.num {
         white-space: nowrap;
-      }
-      .gantt .g-today span {
-        top: auto;
-        bottom: -16px;
       }
     </style>
 
@@ -2431,76 +2328,6 @@
               ben: numero(r.beneficiarios),
               monto: numero(r.monto_abonado),
               tasa: numero(r.tasa_canje),
-            })),
-          severidad: async (P) =>
-            (
-              await vista("vr04_incidencias", {
-                ...(P.desde && { fecha_deteccion__desde: P.desde }),
-                ...(P.hasta && { fecha_deteccion__hasta: P.hasta }),
-              })
-            ).map((r) => ({
-              c: r.numero_reporte,
-              f: (r.fecha_hora_deteccion || "").slice(0, 16),
-              to: r.tipo_objeto,
-              o: r.objeto,
-              oL: `${r.objeto_municipio}, ${r.objeto_estado}`,
-              tg: may(r.tipo_generador),
-              g: r.generador || "—",
-              sev: may(r.severidad),
-              st: may(r.estado),
-              ver: r.institucion_verifica || "—",
-              est: r.fecha_estimada_resolucion || "—",
-              pro: r.fecha_prorroga ? `${r.fecha_prorroga} · ${r.justificacion || ""}` : "—",
-              dias: r.dias_abiertos,
-              cie: r.institucion_cierra || "—",
-            })),
-          desempeno: async (P) =>
-            (await consulta("rep05_desempeno", { desde: P.desde || "", hasta: P.hasta || "" })).map(
-              (r) => ({
-                r: r.ruta,
-                o: `${r.municipio}, ${r.estado}`,
-                m: r.municipio,
-                e: r.estado,
-                tipo: r.tipo,
-                dif: may(r.nivel_dificultad),
-                rec: numero(r.recorridos),
-                ev: numero(r.evaluaciones_verificadas),
-                cal: numero(r.calificacion_promedio),
-                seg: numero(r.seguridad_promedio),
-                guias: numero(r.guias_adscritos),
-              }),
-            ),
-          promos: async () =>
-            (await vista("vr06_experiencias")).map((r) => ({
-              t: r.titulo,
-              ini: r.fecha_activacion,
-              fin: r.fecha_vencimiento || r.fecha_activacion,
-              vence: r.fecha_vencimiento || "—",
-              vig: may(r.vigencia),
-              com: r.comercio,
-              guia: kGuia(r),
-              ruta: r.ruta,
-              hitos: r.hitos_incluidos || "—",
-              serv: r.servicios_integrados || "—",
-              precio: numero(r.precio_total),
-              desc: numero(r.porcentaje_descuento),
-              cupo: numero(r.cupo_maximo),
-              cal: r.calificacion_promedio == null ? null : numero(r.calificacion_promedio),
-            })),
-          paradas: async () =>
-            (await vista("vr07_disponibilidad_paradas")).map((r) => ({
-              c: r.codigo_terminal,
-              n: r.parada,
-              mod: r.modalidad,
-              st: may(r.estado_operativo),
-              hor: rango(r.hora_apertura, r.hora_cierre, "–"),
-              freq: r.frecuencia_min,
-              aforo: numero(r.aforo_maximo),
-              acc: r.adecuacion_discapacidad ? "Sí" : "No",
-              via: r.via || "—",
-              vst: may(r.estado_via),
-              inc: numero(r.incidencias_activas),
-              hab: r.habilitada_transbordo ? "Sí" : "No",
             })),
         };
         async function cargarReportes() {
@@ -4440,7 +4267,7 @@
       <div class="field"><span class="lbl">Modos de recorrido permitidos</span><div class="chips">${MODS.map((m) => `<label class="chip"><input type="checkbox" data-vm="${esc(m.n)}" ${d.modos.includes(m.n) ? "checked" : ""}>${esc(m.n)}</label>`).join("")}</div><span class="hint">Del catálogo de modalidades. Marca al menos una.</span></div>
       <div class="field"><span class="lbl">Tridimensionalidad</span><div class="chips">${["desnivel pronunciado", "escalinata", "pasarela peatonal", "paso de montaña", "paso elevado", "puente", "túnel"].map((m) => `<label class="chip"><input type="checkbox" data-vt="${m}" ${d.tri.includes(m) ? "checked" : ""}>${cap1(m)}</label>`).join("")}</div></div>
       <div class="field"><label for="vf-s">Estado de habilitación</label><select class="select" id="vf-s" data-act="vRead">${["Habilitada", "Cierre total por mantenimiento"].map((o) => opt(o, d.st)).join("")}</select></div>
-      ${d.st !== "Habilitada" ? alertBox("Vía cerrada", "Las paradas que usan esta vía dejan de estar habilitadas para transbordo (reporte RF-REP-07).", "", "warn") : ""}
+      ${d.st !== "Habilitada" ? alertBox("Vía cerrada", "Las paradas que usan esta vía dejan de estar habilitadas para transbordo.", "", "warn") : ""}
       <div class="form-actions">${isNew ? "<span></span>" : `<button class="btn btn-danger" type="button" data-act="vDel">Eliminar vía</button>`}<span style="display:flex;gap:8px"><button class="btn" type="button" data-act="vReset">Descartar</button><button class="btn btn-primary" type="submit">Guardar</button></span></div>
     </form></div>`
           );
@@ -4864,9 +4691,7 @@
           );
         };
 
-        /* ================= Reportes (vistas vr01 a vr07 de la base) ================= */
-        const stars5 = (n) =>
-          `<span class="stars" aria-label="${nf(n, 1)} de 5">${"★".repeat(Math.round(n))}<span class="off">${"★".repeat(5 - Math.round(n))}</span></span>`;
+        /* ================= Reportes (vistas vr01 a vr03 de la base) ================= */
         function buildReports() {
           const D = REPDATA || {};
           REPORTS = {
@@ -4934,148 +4759,6 @@
               ],
               rows: D.demanda || [],
             },
-            severidad: {
-              t: "Incidencias por severidad y estado",
-              by: "Protección Civil",
-              about: "Seguimiento de cada incidencia, desde su detección hasta su cierre.",
-              src: "vr04_incidencias · INCIDENCIA, afecta hito, afecta tramo, GENERADOR, INSTITUCION.",
-              cols: [
-                { key: "c", label: "N.º", num: 1 },
-                { key: "f", label: "Detección", num: 1 },
-                {
-                  key: "o",
-                  label: "Hito o vía",
-                  text: (r) => `${r.to}: ${r.o} (${r.oL})`,
-                  render: (r) =>
-                    `<b>${esc(r.o)}</b><br><span class="muted">${esc(r.to)} · ${esc(r.oL)}</span>`,
-                },
-                {
-                  key: "g",
-                  label: "Generador",
-                  text: (r) => `${r.tg}: ${r.g}`,
-                  render: (r) => `${esc(r.g)}<br><span class="muted">${esc(r.tg)}</span>`,
-                },
-                {
-                  key: "sev",
-                  label: "Severidad",
-                  render: (r) =>
-                    `<span class="badge ${SEV_BADGE[r.sev] || ""}">${esc(r.sev)}</span>`,
-                },
-                {
-                  key: "st",
-                  label: "Estado",
-                  render: (r) =>
-                    `<span class="badge dot ${INC_BADGE[r.st] || ""}">${esc(r.st)}</span>`,
-                },
-                { key: "ver", label: "Verificó" },
-                { key: "est", label: "Resolución estimada", num: 1 },
-                { key: "pro", label: "Prórroga" },
-                { key: "dias", label: "Días abierta", num: 1, render: (r) => r.dias ?? "—" },
-                { key: "cie", label: "Cerró" },
-              ],
-              rows: D.severidad || [],
-            },
-            desempeno: {
-              t: "Desempeño y calidad de rutas",
-              by: "Guía y comercio aliado",
-              about: "Recorridos y promedios de las evaluaciones verificadas de cada ruta.",
-              src: "vr05_desempeno_rutas · RUTA, FIJA, DINAMICA, EVALUACION, realiza, adscrito a.",
-              cols: [
-                { key: "r", label: "Ruta", render: (r) => `<b>${esc(r.r)}</b>` },
-                { key: "o", label: "Municipio y estado de origen" },
-                {
-                  key: "tipo",
-                  label: "Tipo",
-                  render: (r) =>
-                    `<span class="badge ${r.tipo === "Fija" ? "b-green" : "b-blue"}">${r.tipo}</span>`,
-                },
-                { key: "dif", label: "Dificultad" },
-                { key: "rec", label: "Recorridos", num: 1, render: (r) => nf(r.rec) },
-                { key: "ev", label: "Evaluaciones verificadas", num: 1, render: (r) => nf(r.ev) },
-                {
-                  key: "cal",
-                  label: "Calificación promedio",
-                  num: 1,
-                  render: (r) => (r.ev ? `${stars5(r.cal)} ${nf(r.cal, 1)}` : "—"),
-                },
-                {
-                  key: "seg",
-                  label: "Seguridad promedio",
-                  num: 1,
-                  render: (r) => (r.ev ? nf(r.seg, 1) : "—"),
-                },
-                { key: "guias", label: "Guías adscritos", num: 1 },
-              ],
-              rows: D.desempeno || [],
-            },
-            promos: {
-              t: "Experiencias promocionales por comercio y guía",
-              by: "Comercio aliado y guía",
-              about: "Vigencia y condiciones de los paquetes promocionales.",
-              src: "vr06_experiencias · EXPERIENCIA, promueve, dirige, transcurre sobre, incluye, integra, SERVICIO, COMERCIO, GUIA, RUTA, EVALUACION.",
-              cols: [
-                { key: "t", label: "Título", render: (r) => `<b>${esc(r.t)}</b>` },
-                { key: "ini", label: "Activación", num: 1 },
-                { key: "vence", label: "Vencimiento", num: 1 },
-                {
-                  key: "vig",
-                  label: "Vigencia",
-                  render: (r) =>
-                    `<span class="badge dot ${r.vig === "Vigente" ? "b-green" : r.vig === "Por activar" ? "b-blue" : ""}">${r.vig}</span>`,
-                },
-                { key: "com", label: "Comercio" },
-                { key: "guia", label: "Guía" },
-                { key: "ruta", label: "Ruta" },
-                { key: "hitos", label: "Hitos incluidos" },
-                { key: "serv", label: "Servicios integrados" },
-                { key: "precio", label: "Precio total", num: 1, render: (r) => bs(r.precio) },
-                { key: "desc", label: "% descuento", num: 1, render: (r) => nf(r.desc, 1) + " %" },
-                { key: "cupo", label: "Cupo máx.", num: 1 },
-                {
-                  key: "cal",
-                  label: "Calificación de la ruta",
-                  num: 1,
-                  render: (r) => (r.cal == null ? "—" : nf(r.cal, 1)),
-                },
-              ],
-              rows: D.promos || [],
-            },
-            paradas: {
-              t: "Disponibilidad operativa de paradas de transporte",
-              by: "Institución pública y gestión de movilidad",
-              about:
-                "Qué paradas pueden ofrecerse como transbordo según su estado y el de sus vías (una fila por vía).",
-              src: "vr07_disponibilidad_paradas · PARADA, atiende, MODALIDAD, adyacente a, VIA, INCIDENCIA.",
-              cols: [
-                {
-                  key: "c",
-                  label: "Código",
-                  render: (r) => `<span class="code">${esc(r.c)}</span>`,
-                },
-                { key: "n", label: "Nombre", render: (r) => `<b>${esc(r.n)}</b>` },
-                { key: "mod", label: "Modalidad" },
-                {
-                  key: "st",
-                  label: "Estado operativo",
-                  render: (r) =>
-                    `<span class="badge dot ${ST_BADGE[r.st] || ""}">${esc(r.st)}</span>`,
-                },
-                { key: "hor", label: "Horario", num: 1 },
-                { key: "freq", label: "Frec. (min)", num: 1, render: (r) => r.freq ?? "—" },
-                { key: "aforo", label: "Aforo", num: 1, render: (r) => nf(r.aforo) },
-                { key: "acc", label: "Adecuada para discapacidad" },
-                { key: "via", label: "Vía adyacente" },
-                { key: "vst", label: "Estado de la vía" },
-                { key: "inc", label: "Incid. activas en la vía", num: 1 },
-                {
-                  key: "hab",
-                  label: "Transbordo",
-                  render: (r) =>
-                    `<span class="hab ${r.hab === "Sí" ? "si" : "no"}">${r.hab}</span>`,
-                },
-              ],
-              rows: D.paradas || [],
-            },
           };
         }
 
@@ -5085,66 +4768,6 @@
           rows.forEach((r) => (m[r[kk]] = (m[r[kk]] || 0) + (+r[vk] || 0)));
           return Object.entries(m).sort((a, b) => b[1] - a[1])[0];
         };
-        const avgBy = (a, k) => (a.length ? sumBy(a, k) / a.length : 0);
-        function scatter(rows) {
-          const W = 640,
-            H = 300,
-            L = 46,
-            B = 38,
-            Tp = 14,
-            Rg = 18,
-            lo = 1,
-            hi = 5,
-            X = (v) => L + ((v - lo) / (hi - lo)) * (W - L - Rg),
-            Y = (v) => H - B - ((v - lo) / (hi - lo)) * (H - B - Tp),
-            tk = [1, 2, 3, 4, 5],
-            tx = "fill:var(--ink-3);font-size:11px";
-          const grid = tk
-            .map(
-              (t) =>
-                `<line x1="${L}" x2="${W - Rg}" y1="${Y(t)}" y2="${Y(t)}" style="stroke:var(--line)"/><text x="${L - 8}" y="${Y(t) + 4}" text-anchor="end" style="${tx}">${nf(t, 1)}</text><line x1="${X(t)}" x2="${X(t)}" y1="${Tp}" y2="${H - B}" style="stroke:var(--line)"/><text x="${X(t)}" y="${H - B + 16}" text-anchor="middle" style="${tx}">${nf(t, 1)}</text>`,
-            )
-            .join("");
-          const dots = rows
-            .map(
-              (r) =>
-                `<circle cx="${X(r.cal)}" cy="${Y(r.seg)}" r="7" style="fill:${r.tipo === "Fija" ? "var(--green)" : "var(--blue)"};stroke:var(--surface);stroke-width:2"><title>${esc(r.r)} · ${esc(r.o)}: calificación ${nf(r.cal, 1)}, seguridad ${nf(r.seg, 1)}</title></circle>` +
-                (r.seg < 4
-                  ? `<text x="${X(r.cal) + 12}" y="${Y(r.seg) + 4}" style="fill:var(--ink-2);font-size:10.5px">${esc(r.r)}</text>`
-                  : ""),
-            )
-            .join("");
-          return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Calificación frente a seguridad percibida de ${rows.length} rutas" style="width:100%;height:auto;display:block">${grid}
-    <line x1="${L}" x2="${W - Rg}" y1="${Y(4)}" y2="${Y(4)}" style="stroke:var(--amber);stroke-dasharray:4 4"/>${dots}
-    <text x="${(L + W - Rg) / 2}" y="${H - 4}" text-anchor="middle" style="${tx}">Calificación promedio (1–5)</text>
-    <text transform="translate(12 ${(Tp + H - B) / 2}) rotate(-90)" text-anchor="middle" style="${tx}">Seguridad (1–5)</text></svg>`;
-        }
-        function gantt(rows) {
-          if (!rows.length) return "";
-          const a = new Date(
-              rows
-                .map((r) => r.ini)
-                .sort()[0]
-                .slice(0, 7) + "-01T00:00",
-            ),
-            b = new Date(
-              rows
-                .map((r) => r.fin)
-                .sort()
-                .pop()
-                .slice(0, 7) + "-01T00:00",
-            );
-          b.setMonth(b.getMonth() + 1);
-          const pos = (d) =>
-            Math.max(0, Math.min(100, ((new Date(d + "T00:00") - a) / (b - a)) * 100));
-          const months = [];
-          for (const d = new Date(a); d < b; d.setMonth(d.getMonth() + 1))
-            months.push("EFMAMJJASOND"[d.getMonth()]);
-          const ord = rows.slice().sort((x, y) => x.ini.localeCompare(y.ini));
-          return `<div class="gantt" style="--p:${pos(TODAY)}"><div class="g-head"><span></span><div class="months" style="grid-template-columns:repeat(${months.length},1fr)">${months.map((m) => `<span>${m}</span>`).join("")}</div></div>
-    ${ord.map((r) => `<div class="g-row"><span class="g-l" title="${esc(r.t)}">${esc(r.t)}</span><div class="g-track"><i class="g-bar ${r.vig === "Vigente" ? "v" : r.vig === "Por activar" ? "p" : ""}" style="left:${pos(r.ini)}%;width:${Math.max(1.2, pos(r.fin) - pos(r.ini))}%" title="${r.ini} → ${r.fin} · ${r.vig}"></i></div></div>`).join("")}
-    <div class="g-today"><span>hoy</span></div></div>`;
-        }
         // Parámetros de cada reporte: [columna, rótulo, opciones]. Opciones: base (lo
         // filtra la base), fecha, valores (lista fija), lista (la columna trae varios
         // valores separados por «; ») y filtro (comparación propia).
@@ -5245,150 +4868,6 @@
               ];
             },
           },
-          severidad: {
-            code: "RF-REP-04",
-            short: "Incidencias",
-            params: [
-              ["st", "Estado"],
-              ["sev", "Severidad"],
-              ["to", "Hito o vía"],
-              ["o", "Nombre del hito o vía"],
-              ["tg", "Tipo de generador"],
-              ...RANGO("Detección"),
-            ],
-            kpis: (r) => [
-              { l: "Incidencias", v: nf(r.length), s: "en la selección" },
-              {
-                l: "Críticas activas",
-                v: nf(r.filter((x) => x.sev === "Crítico" && x.st === "Activo").length),
-                s: "requieren atención",
-                c: "t-red",
-              },
-              {
-                l: "Resueltas",
-                v: nf(r.filter((x) => x.st === "Resuelto").length),
-                s: "cerradas por la autoridad",
-                c: "t-green",
-              },
-            ],
-          },
-          desempeno: {
-            code: "RF-REP-05",
-            short: "Desempeño de rutas",
-            params: [
-              ["e", "Estado de origen"],
-              ["m", "Municipio de origen"],
-              ["tipo", "Tipo de ruta"],
-              ["dif", "Nivel de dificultad"],
-              ...RANGO("Evaluaciones"),
-            ],
-            kpis: (r) => {
-              const ev = r.filter((x) => x.ev > 0);
-              return [
-                { l: "Rutas evaluadas", v: nf(ev.length), s: `de ${nf(r.length)} rutas` },
-                {
-                  l: "Calificación promedio",
-                  v: ev.length ? nf(avgBy(ev, "cal"), 1) + " / 5" : "—",
-                  s: "estrellas",
-                },
-                {
-                  l: "Seguridad promedio",
-                  v: ev.length ? nf(avgBy(ev, "seg"), 1) + " / 5" : "—",
-                  s: `${ev.filter((x) => x.seg < 4).length} rutas bajo 4,0`,
-                  c: ev.some((x) => x.seg < 4) ? "t-amber" : "",
-                },
-              ];
-            },
-            chart: (r) => {
-              const ev = r.filter((x) => x.ev > 0);
-              return ev.length
-                ? `<div class="chart-box"><h3>Calificación frente a seguridad</h3><div class="lg"><span><i style="background:var(--green)"></i>Fija</span><span><i style="background:var(--blue)"></i>Dinámica</span><span>Línea punteada: seguridad 4,0</span></div>${scatter(ev)}</div>`
-                : "";
-            },
-          },
-          promos: {
-            code: "RF-REP-06",
-            short: "Experiencias promocionales",
-            params: [
-              ["com", "Comercio"],
-              ["guia", "Guía"],
-              ["vig", "Vigencia"],
-              ["ruta", "Ruta"],
-            ],
-            kpis: (r) => [
-              {
-                l: "Vigentes",
-                v: nf(r.filter((x) => x.vig === "Vigente").length),
-                s: "experiencias activas",
-                c: "t-green",
-              },
-              {
-                l: "Por activar",
-                v: nf(r.filter((x) => x.vig === "Por activar").length),
-                s: "próximas promociones",
-              },
-              {
-                l: "Descuento promedio",
-                v: r.length ? nf(avgBy(r, "desc"), 1) + " %" : "—",
-                s: "sobre el precio total",
-              },
-            ],
-            chart: (r) =>
-              r.length
-                ? `<div class="chart-box"><h3>Activación a vencimiento</h3><div class="lg"><span><i style="background:var(--green)"></i>Vigente</span><span><i style="background:var(--blue)"></i>Por activar</span><span><i style="background:var(--ink-3)"></i>Vencida</span></div>${gantt(r)}</div>`
-                : "",
-            extra: (r) => {
-              const g = {};
-              r.forEach((x) => (g[x.com] ||= []).push(x));
-              const ks = Object.keys(g).sort();
-              return ks.length
-                ? `<div class="sub-tbl"><h3>Subtotal por comercio</h3><div class="dt-scroll"><table><thead><tr><th>Comercio</th><th class="n">Experiencias</th><th class="n">Precio total</th><th class="n">Descuento prom.</th><th class="n">Cupo total</th></tr></thead><tbody>${ks
-                    .map((k) => {
-                      const a = g[k];
-                      return `<tr><td><b>${esc(k)}</b></td><td class="n num">${a.length}</td><td class="n num">${bs(sumBy(a, "precio"))}</td><td class="n num">${nf(avgBy(a, "desc"), 1)} %</td><td class="n num">${sumBy(a, "cupo")}</td></tr>`;
-                    })
-                    .join("")}</tbody></table></div></div>`
-                : "";
-            },
-          },
-          paradas: {
-            code: "RF-REP-07",
-            short: "Disponibilidad de paradas",
-            params: [
-              ["mod", "Modalidad"],
-              ["st", "Estado operativo"],
-              [
-                "ruta",
-                "Ruta",
-                {
-                  valores: () => RUTAS.filter((x) => x.paradas.length).map((x) => `${x.n} (${x.o})`),
-                  filtro: (r, v) =>
-                    RUTAS.some((x) => `${x.n} (${x.o})` === v && x.paradas.includes(r.c)),
-                },
-              ],
-              ["via", "Vía"],
-            ],
-            kpis: (r) => [
-              {
-                l: "Habilitadas para transbordo",
-                v: nf(uniq(r.filter((x) => x.hab === "Sí").map((x) => x.c)).length),
-                s: "disponibles en ruta",
-                c: "t-green",
-              },
-              {
-                l: "No habilitadas",
-                v: nf(uniq(r.filter((x) => x.hab === "No").map((x) => x.c)).length),
-                s: "requieren atención",
-                c: "t-red",
-              },
-              {
-                l: "Vías con cierre o incidencias",
-                v: nf(uniq(r.filter((x) => x.vst !== "Habilitada" || x.inc).map((x) => x.via)).length),
-                s: "adyacentes a las paradas",
-                c: "t-amber",
-              },
-            ],
-          },
         };
         const repRows = (key) => {
           const P = S.repP[key] || {};
@@ -5408,9 +4887,8 @@
           const attr = `id="rp-${k}" data-act="repP" data-k="${k}"`;
           if (o.fecha)
             return `<div class="field"><label for="rp-${k}">${l}</label><input type="date" class="input" ${attr} value="${esc(valor)}"></div>`;
-          const fijos = typeof o.valores === "function" ? o.valores() : o.valores;
           const ops =
-            fijos ||
+            o.valores ||
             uniq((REPDATA[key] || []).flatMap((r) => (o.lista ? enLista(r[k]) : String(r[k] ?? ""))))
               .filter((x) => x && x !== "—")
               .sort((a, b) => a.localeCompare(b, "es"));
@@ -5439,7 +4917,7 @@
           return (
             head(
               "Reportes",
-              "Previsualiza, filtra y exporta los siete reportes para entes de planificación.",
+              "Previsualiza, filtra y exporta los tres reportes para entes de planificación.",
             ) +
             `<div class="rep-layout"><nav class="panel rep-menu" aria-label="Reportes disponibles">${menu.map(([k, m]) => `<button data-rep="${k}" aria-current="${key === k}">${ic("file")}<span><span class="code" style="font-size:.66rem">${m.code}</span><br>${m.short}</span></button>`).join("")}</nav>
     <div class="panel swap" style="min-width:0"><div class="rep-head"><div><span class="badge">${M.code}</span><h2>${R.t}</h2><span class="hint">${R.about ? R.about + " · " : ""}Generado ${TODAY} · ${R.by}</span></div>
@@ -5449,12 +4927,10 @@
       <div class="kpis">${M.kpis(rows)
         .map(
           (k) =>
-            `<div class="kpi ${k.sm ? "sm" : ""}"><small>${k.l}</small><b class="${k.c || ""}">${k.v}</b><span class="muted">${k.s || ""}</span></div>`,
+            `<div class="kpi ${k.sm ? "sm" : ""}"><small>${k.l}</small><b>${k.v}</b><span class="muted">${k.s || ""}</span></div>`,
         )
         .join("")}</div>
-      ${M.chart ? M.chart(rows) : ""}
       ${dataTable("rep-" + key, { rows, key: (r) => JSON.stringify(r), cols: R.cols, size: 10, sizes: [10, 25, 50] })}
-      ${M.extra ? M.extra(rows) : ""}
       ${R.src ? `<p class="rep-src">Fuente de datos: ${R.src}</p>` : ""}</div></div>`
           );
         };
