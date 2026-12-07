@@ -13,7 +13,7 @@
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION fn_rep03_demanda_servicios(p_rif varchar DEFAULT NULL, p_tipologia varchar DEFAULT NULL)
 RETURNS TABLE (comercio varchar, rif varchar, servicio varchar, tipologia varchar,
-               credenciales bigint, canjeadas bigint, beneficiarios smallint, monto_abonado numeric)
+               credenciales bigint, canjeadas bigint, beneficiarios bigint, monto_abonado numeric)
 LANGUAGE sql STABLE AS $fn$
     SELECT m.razon_social, m.rif, s.nombre, s.tipologia,
            count(c.codigo_verificacion),

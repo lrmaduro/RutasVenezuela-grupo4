@@ -1533,7 +1533,7 @@ $sp$;
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE PROCEDURE sp_vencer_credenciales_expiradas(
     p_fecha_corte    date DEFAULT CURRENT_DATE,
-    OUT p_vencidas   integer DEFAULT 0
+    INOUT p_vencidas   integer DEFAULT 0
 )
 LANGUAGE plpgsql AS $sp$
 DECLARE

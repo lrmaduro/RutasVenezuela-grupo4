@@ -91,4 +91,4 @@ LANGUAGE sql STABLE AS $fn$
        AND (e.fecha_vencimiento IS NULL OR e.fecha_vencimiento >= p_fecha)
      ORDER BY e.fecha_activacion DESC, e.titulo;
 $fn$;
-*/
+

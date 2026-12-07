@@ -64,11 +64,11 @@ async function run() {
   await client.connect();
   await client.query("set client_min_messages = warning");
   for (const file of await filesInOrder()) {
-    const { sql, wrapped } = activate(await readFile(path.join(sqlDir, file), "utf8"));
+    const { sql, wrapped } = activate(await readFile(path.join(sqlDir, 'sql_archivos_completos', file), "utf8"));
     try {
       await client.query(sql);
     } catch (err) {
-      await client.query("rollback").catch(() => {});
+      await client.query("rollback").catch(() => { });
       throw new Error(`${file}: ${err.message}`);
     }
     console.log(`Cargado ${file}${wrapped ? " (parte comentada, activada)" : ""}.`);
