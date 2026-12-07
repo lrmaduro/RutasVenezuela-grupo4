@@ -839,3 +839,57 @@ CREATE FUNCTION fn_nueva() RETURNS INTEGER LANGUAGE plpgsql AS $$ BEGIN RETURN 1
 SET ROLE u_visitante;
 SELECT fn_nueva();
 ROLLBACK;
+
+-- =============================================================================
+-- 8. REGRESIÓN DE AUDITORÍA (RR-36 libre acceso, seguridad y UPDATE en triggers)
+-- =============================================================================
+-- debe funcionar: RR-36, canje de credencial en un hito de libre acceso (sin horario_visita)
+BEGIN;
+CALL sp_emitir_credencial('cédula de identidad', 'V-18234567', 'Zulia', 'Maracaibo', 'Santa Lucía',
+                          'Barrio Santa Lucía', NULL, NULL, CURRENT_DATE + TIME '10:00', CAST(1 AS SMALLINT), 0, 1);
+DO $$
+DECLARE
+    v_cod credencial.codigo_verificacion%TYPE;
+BEGIN
+    SELECT codigo_verificacion INTO v_cod FROM credencial
+     WHERE hito_nombre = 'Barrio Santa Lucía' ORDER BY codigo_verificacion DESC LIMIT 1;
+    CALL sp_canjear_credencial(1, v_cod);
+END $$;
+ROLLBACK;
+
+-- debe fallar: seguridad (permission denied for procedure sp_reportar_incidencia_ente)
+BEGIN;
+SET ROLE u_visitante;
+CALL sp_reportar_incidencia('ente', 'G-20000101-0', NULL, '2026-12-06 10:00', '2028-01-15', 'Intento de suplantación',
+                            'crítico', 'Zulia', 'Maracaibo', 'Bolívar', 'Teatro Baralt', NULL, NULL, NULL,
+                            NULL, NULL, NULL, NULL);
+ROLLBACK;
+
+-- debe fallar: RR-33 (no forma parte de la ruta de la experiencia)
+BEGIN;
+UPDATE incluye
+   SET hito_estado = 'Zulia', hito_municipio = 'Maracaibo', hito_parroquia = 'Bolívar', hito_nombre = 'Teatro Baralt'
+ WHERE exp_titulo = 'Caracas Colonial con Café' AND exp_fecha_activacion = '2026-11-02'
+   AND hito_nombre = 'Catedral de Caracas';
+ROLLBACK;
+
+-- debe fallar: RR-33 (deben formar parte de la nueva ruta)
+BEGIN;
+UPDATE experiencia
+   SET ruta_estado = 'Zulia', ruta_municipio = 'Maracaibo', ruta_nombre = 'Centro de Maracaibo a Pie'
+ WHERE titulo = 'Caracas Colonial con Café' AND fecha_activacion = '2026-11-02';
+ROLLBACK;
+
+-- debe fallar: RR-21 (no se puede cambiar el orden de un elemento de la ruta)
+BEGIN;
+UPDATE incluye_hito
+   SET orden = 99
+ WHERE ruta_nombre = 'Ruta del Casco Histórico de Caracas' AND orden = 1;
+ROLLBACK;
+
+-- debe fallar: RR-17 (ya es dinámica; no puede ser también fija)
+BEGIN;
+UPDATE fija
+   SET ruta_estado = 'Zulia', ruta_municipio = 'Maracaibo', ruta_nombre = 'Centro de Maracaibo a Pie'
+ WHERE ruta_nombre = 'Ruta del Casco Histórico de Caracas';
+ROLLBACK;

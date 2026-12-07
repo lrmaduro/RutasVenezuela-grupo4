@@ -53,6 +53,9 @@ DROP PROCEDURE IF EXISTS sp_renombrar_catalogo;   -- excepción: IF EXISTS para 
 DROP PROCEDURE IF EXISTS sp_eliminar_catalogo;   -- excepción: IF EXISTS para poder ejecutar el script varias veces
 DROP PROCEDURE IF EXISTS sp_guardar_perfil_institucion;   -- excepción: IF EXISTS para poder ejecutar el script varias veces
 DROP PROCEDURE IF EXISTS sp_reportar_incidencia;   -- excepción: IF EXISTS para poder ejecutar el script varias veces
+DROP PROCEDURE IF EXISTS sp_reportar_incidencia_ente;   -- excepción: IF EXISTS para poder ejecutar el script varias veces
+DROP PROCEDURE IF EXISTS sp_reportar_incidencia_visitante;   -- excepción: IF EXISTS para poder ejecutar el script varias veces
+DROP PROCEDURE IF EXISTS sp_reportar_incidencia_guia;   -- excepción: IF EXISTS para poder ejecutar el script varias veces
 DROP PROCEDURE IF EXISTS sp_verificar_incidencia;   -- excepción: IF EXISTS para poder ejecutar el script varias veces
 DROP PROCEDURE IF EXISTS sp_descartar_incidencia;   -- excepción: IF EXISTS para poder ejecutar el script varias veces
 DROP PROCEDURE IF EXISTS sp_prorrogar_incidencia;   -- excepción: IF EXISTS para poder ejecutar el script varias veces
@@ -468,7 +471,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END $$;
-CREATE TRIGGER trg_adyacente_a_insertar BEFORE INSERT ON adyacente_a
+CREATE TRIGGER trg_adyacente_a_insertar BEFORE INSERT OR UPDATE ON adyacente_a
     FOR EACH ROW EXECUTE FUNCTION fn_t_adyacente_a_insertar();
 
 -- RR-14: una parada solo puede quedar activa si tiene una vía adyacente habilitada.
@@ -625,9 +628,14 @@ BEGIN
                   AND ruta_municipio = NEW.ruta_municipio AND ruta_nombre = NEW.ruta_nombre) THEN
         RAISE EXCEPTION 'RR-17: la ruta % ya es dinámica; no puede ser también fija', NEW.ruta_nombre;
     END IF;
+    IF TG_OP = 'UPDATE'   -- excepción: TG_OP porque la función atiende INSERT y UPDATE
+       AND (OLD.ruta_estado <> NEW.ruta_estado OR OLD.ruta_municipio <> NEW.ruta_municipio OR OLD.ruta_nombre <> NEW.ruta_nombre)
+       AND NOT fn_ruta_renombrada(OLD.ruta_estado, OLD.ruta_municipio, OLD.ruta_nombre) THEN
+        RAISE EXCEPTION 'RR-17: la ruta % no puede quedar sin tipo (fija o dinámica)', OLD.ruta_nombre;
+    END IF;
     RETURN NEW;
 END $$;
-CREATE TRIGGER trg_fija_insertar BEFORE INSERT ON fija
+CREATE TRIGGER trg_fija_insertar BEFORE INSERT OR UPDATE ON fija
     FOR EACH ROW EXECUTE FUNCTION fn_t_fija_insertar();
 
 -- Autor: Carlota
@@ -637,9 +645,14 @@ BEGIN
                   AND ruta_municipio = NEW.ruta_municipio AND ruta_nombre = NEW.ruta_nombre) THEN
         RAISE EXCEPTION 'RR-17: la ruta % ya es fija; no puede ser también dinámica', NEW.ruta_nombre;
     END IF;
+    IF TG_OP = 'UPDATE'   -- excepción: TG_OP porque la función atiende INSERT y UPDATE
+       AND (OLD.ruta_estado <> NEW.ruta_estado OR OLD.ruta_municipio <> NEW.ruta_municipio OR OLD.ruta_nombre <> NEW.ruta_nombre)
+       AND NOT fn_ruta_renombrada(OLD.ruta_estado, OLD.ruta_municipio, OLD.ruta_nombre) THEN
+        RAISE EXCEPTION 'RR-17: la ruta % no puede quedar sin tipo (fija o dinámica)', OLD.ruta_nombre;
+    END IF;
     RETURN NEW;
 END $$;
-CREATE TRIGGER trg_dinamica_insertar BEFORE INSERT ON dinamica
+CREATE TRIGGER trg_dinamica_insertar BEFORE INSERT OR UPDATE ON dinamica
     FOR EACH ROW EXECUTE FUNCTION fn_t_dinamica_insertar();
 
 -- Autor: Carlota
@@ -672,34 +685,69 @@ BEGIN
     RETURN v_hitos + v_paradas;
 END $$;
 
--- RR-21 y RR-23 al agregar un hito: el de orden 1 está en el estado y municipio de
--- la ruta. RR-23 no es un CHECK porque impediría cambiar el nombre de un territorio.
+-- RR-21 y RR-23 al agregar o modificar un hito: el de orden 1 está en el estado
+-- y municipio de la ruta. RR-23 no es un CHECK porque impediría cambiar el nombre
+-- de un territorio.
 -- Autor: Carlota
 CREATE OR REPLACE FUNCTION fn_t_incluye_hito_insertar() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     v_total INTEGER;
 BEGIN
-    v_total := fn_elementos_ruta(NEW.ruta_estado, NEW.ruta_municipio, NEW.ruta_nombre);
-    IF NEW.orden <> v_total + 1 THEN
-        RAISE EXCEPTION 'RR-21: el siguiente orden de la ruta % es %', NEW.ruta_nombre, v_total + 1;
+    IF TG_OP = 'INSERT' THEN   -- excepción: TG_OP porque la función atiende INSERT y UPDATE
+        v_total := fn_elementos_ruta(NEW.ruta_estado, NEW.ruta_municipio, NEW.ruta_nombre);
+        IF NEW.orden <> v_total + 1 THEN
+            RAISE EXCEPTION 'RR-21: el siguiente orden de la ruta % es %', NEW.ruta_nombre, v_total + 1;
+        END IF;
+    ELSE
+        IF OLD.orden <> NEW.orden THEN
+            RAISE EXCEPTION 'RR-21: no se puede cambiar el orden de un elemento de la ruta %', NEW.ruta_nombre;
+        END IF;
+        IF (OLD.ruta_estado <> NEW.ruta_estado OR OLD.ruta_municipio <> NEW.ruta_municipio OR OLD.ruta_nombre <> NEW.ruta_nombre)
+           AND NOT fn_ruta_renombrada(OLD.ruta_estado, OLD.ruta_municipio, OLD.ruta_nombre) THEN
+            RAISE EXCEPTION 'RR-21: no se puede mover un hito de la ruta % a otra ruta', OLD.ruta_nombre;
+        END IF;
+        IF (OLD.hito_estado <> NEW.hito_estado OR OLD.hito_municipio <> NEW.hito_municipio
+            OR OLD.hito_parroquia <> NEW.hito_parroquia OR OLD.hito_nombre <> NEW.hito_nombre)
+           AND NOT fn_hito_renombrado(OLD.hito_estado, OLD.hito_municipio, OLD.hito_parroquia, OLD.hito_nombre)
+           AND EXISTS (SELECT 1 FROM incluye i
+                         JOIN experiencia e ON e.titulo = i.exp_titulo AND e.fecha_activacion = i.exp_fecha_activacion
+                        WHERE e.ruta_estado = OLD.ruta_estado AND e.ruta_municipio = OLD.ruta_municipio
+                          AND e.ruta_nombre = OLD.ruta_nombre
+                          AND i.hito_estado = OLD.hito_estado AND i.hito_municipio = OLD.hito_municipio
+                          AND i.hito_parroquia = OLD.hito_parroquia AND i.hito_nombre = OLD.hito_nombre) THEN
+            RAISE EXCEPTION 'RR-33: una experiencia de la ruta % incluye el hito %', OLD.ruta_nombre, OLD.hito_nombre;
+        END IF;
     END IF;
-    IF NEW.orden = 1 AND (NEW.hito_estado <> NEW.ruta_estado OR NEW.hito_municipio <> NEW.ruta_municipio) THEN
+    IF NEW.orden = 1
+       AND NOT (TG_OP = 'UPDATE' AND (fn_hito_renombrado(OLD.hito_estado, OLD.hito_municipio, OLD.hito_parroquia, OLD.hito_nombre)
+                                      OR fn_ruta_renombrada(OLD.ruta_estado, OLD.ruta_municipio, OLD.ruta_nombre)))
+       AND (NEW.hito_estado <> NEW.ruta_estado OR NEW.hito_municipio <> NEW.ruta_municipio) THEN
         RAISE EXCEPTION 'RR-23: el primer hito de la ruta % debe estar en el municipio de la ruta', NEW.ruta_nombre;
     END IF;
     RETURN NEW;
 END $$;
-CREATE TRIGGER trg_incluye_hito_insertar BEFORE INSERT ON incluye_hito
+CREATE TRIGGER trg_incluye_hito_insertar BEFORE INSERT OR UPDATE ON incluye_hito
     FOR EACH ROW EXECUTE FUNCTION fn_t_incluye_hito_insertar();
 
--- RR-21 y RR-15 al agregar una parada a la ruta.
+-- RR-21 y RR-15 al agregar o modificar una parada en la ruta.
 -- Autor: Carlota
 CREATE OR REPLACE FUNCTION fn_t_incluye_parada_insertar() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     v_total INTEGER;
 BEGIN
-    v_total := fn_elementos_ruta(NEW.ruta_estado, NEW.ruta_municipio, NEW.ruta_nombre);
-    IF NEW.orden <> v_total + 1 THEN
-        RAISE EXCEPTION 'RR-21: el siguiente orden de la ruta % es %', NEW.ruta_nombre, v_total + 1;
+    IF TG_OP = 'INSERT' THEN   -- excepción: TG_OP porque la función atiende INSERT y UPDATE
+        v_total := fn_elementos_ruta(NEW.ruta_estado, NEW.ruta_municipio, NEW.ruta_nombre);
+        IF NEW.orden <> v_total + 1 THEN
+            RAISE EXCEPTION 'RR-21: el siguiente orden de la ruta % es %', NEW.ruta_nombre, v_total + 1;
+        END IF;
+    ELSE
+        IF OLD.orden <> NEW.orden THEN
+            RAISE EXCEPTION 'RR-21: no se puede cambiar el orden de un elemento de la ruta %', NEW.ruta_nombre;
+        END IF;
+        IF (OLD.ruta_estado <> NEW.ruta_estado OR OLD.ruta_municipio <> NEW.ruta_municipio OR OLD.ruta_nombre <> NEW.ruta_nombre)
+           AND NOT fn_ruta_renombrada(OLD.ruta_estado, OLD.ruta_municipio, OLD.ruta_nombre) THEN
+            RAISE EXCEPTION 'RR-21: no se puede mover una parada de la ruta % a otra ruta', OLD.ruta_nombre;
+        END IF;
     END IF;
     IF EXISTS (SELECT 1 FROM adyacente_a a
                  JOIN transcurrido t ON t.via_estado = a.via_estado AND t.via_municipio = a.via_municipio
@@ -714,7 +762,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END $$;
-CREATE TRIGGER trg_incluye_parada_insertar BEFORE INSERT ON incluye_parada
+CREATE TRIGGER trg_incluye_parada_insertar BEFORE INSERT OR UPDATE ON incluye_parada
     FOR EACH ROW EXECUTE FUNCTION fn_t_incluye_parada_insertar();
 
 -- RR-18, RR-21, RR-22 y RR-33 al quitar un hito: solo se quita el último
@@ -791,7 +839,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END $$;
-CREATE TRIGGER trg_transcurrido_insertar BEFORE INSERT ON transcurrido
+CREATE TRIGGER trg_transcurrido_insertar BEFORE INSERT OR UPDATE ON transcurrido
     FOR EACH ROW EXECUTE FUNCTION fn_t_transcurrido_insertar();
 
 -- RR-19: toda ruta transcurre por al menos una vía.
@@ -1372,6 +1420,10 @@ CREATE TRIGGER trg_integra_borrar AFTER DELETE ON integra
 -- Autor: Luis
 CREATE OR REPLACE FUNCTION fn_t_incluye_insertar() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    IF TG_OP = 'UPDATE'   -- excepción: TG_OP porque la función atiende INSERT y UPDATE
+       AND fn_hito_renombrado(OLD.hito_estado, OLD.hito_municipio, OLD.hito_parroquia, OLD.hito_nombre) THEN
+        RETURN NEW;
+    END IF;
     IF NOT EXISTS (SELECT 1 FROM experiencia e
                      JOIN incluye_hito ih ON ih.ruta_estado = e.ruta_estado AND ih.ruta_municipio = e.ruta_municipio
                                          AND ih.ruta_nombre = e.ruta_nombre
@@ -1382,12 +1434,35 @@ BEGIN
     END IF;
     RETURN NEW;
 END $$;
-CREATE TRIGGER trg_incluye_insertar BEFORE INSERT ON incluye
+CREATE TRIGGER trg_incluye_insertar BEFORE INSERT OR UPDATE ON incluye
     FOR EACH ROW EXECUTE FUNCTION fn_t_incluye_insertar();
+
+-- RR-33 al cambiar la ruta de una experiencia: sus hitos incluidos deben seguir
+-- formando parte de la nueva ruta.
+-- Autor: Luis
+CREATE OR REPLACE FUNCTION fn_t_experiencia_ruta_modificar() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF fn_ruta_renombrada(OLD.ruta_estado, OLD.ruta_municipio, OLD.ruta_nombre) THEN
+        RETURN NEW;
+    END IF;
+    IF EXISTS (SELECT 1 FROM incluye i
+                WHERE i.exp_titulo = NEW.titulo AND i.exp_fecha_activacion = NEW.fecha_activacion
+                  AND NOT EXISTS (SELECT 1 FROM incluye_hito ih
+                                   WHERE ih.ruta_estado = NEW.ruta_estado AND ih.ruta_municipio = NEW.ruta_municipio
+                                     AND ih.ruta_nombre = NEW.ruta_nombre
+                                     AND ih.hito_estado = i.hito_estado AND ih.hito_municipio = i.hito_municipio
+                                     AND ih.hito_parroquia = i.hito_parroquia AND ih.hito_nombre = i.hito_nombre)) THEN
+        RAISE EXCEPTION 'RR-33: los hitos de la experiencia % deben formar parte de la nueva ruta %', NEW.titulo, NEW.ruta_nombre;
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER trg_experiencia_ruta_modificar BEFORE UPDATE OF ruta_estado, ruta_municipio, ruta_nombre ON experiencia
+    FOR EACH ROW EXECUTE FUNCTION fn_t_experiencia_ruta_modificar();
 
 -- RR-35: la credencial se canjea una única vez; una canjeada no cambia de estado.
 -- RR-36 y RR-37: la hora del canje está dentro del horario de visita del hito
--- (según el día) o del horario de atención del comercio.
+-- (según el día; los hitos de libre acceso admiten canje a cualquier hora) o del
+-- horario de atención del comercio.
 -- Autor: Luis
 CREATE OR REPLACE FUNCTION fn_t_credencial_canje() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -1395,7 +1470,11 @@ BEGIN
         RAISE EXCEPTION 'RR-35: la credencial % ya fue canjeada y no puede cambiar de estado', OLD.codigo_verificacion;
     END IF;
     IF NEW.fecha_hora_canje IS NOT NULL AND NEW.hito_nombre IS NOT NULL
-       AND NOT fn_hito_renombrado(OLD.hito_estado, OLD.hito_municipio, OLD.hito_parroquia, OLD.hito_nombre)
+       AND NOT (TG_OP = 'UPDATE' AND fn_hito_renombrado(OLD.hito_estado, OLD.hito_municipio, OLD.hito_parroquia, OLD.hito_nombre))
+       AND NOT EXISTS (SELECT 1 FROM hito
+                        WHERE nombre_estado = NEW.hito_estado AND nombre_municipio = NEW.hito_municipio
+                          AND nombre_parroquia = NEW.hito_parroquia AND nombre = NEW.hito_nombre
+                          AND libre_acceso = TRUE)
        AND NOT EXISTS (SELECT 1 FROM horario_visita
                         WHERE hito_estado = NEW.hito_estado AND hito_municipio = NEW.hito_municipio
                           AND hito_parroquia = NEW.hito_parroquia AND hito_nombre = NEW.hito_nombre
@@ -1716,36 +1795,25 @@ END $$;
 CREATE TRIGGER trg_incidencia_estado BEFORE INSERT OR UPDATE ON incidencia
     FOR EACH ROW EXECUTE FUNCTION fn_t_incidencia_estado();
 
--- Reporta una incidencia. La de una institución entra activa y verificada por
--- ella misma; la de un visitante o guía entra preliminar. Número = máximo + 1.
+-- Reporta una incidencia por rol: cada rol solo tiene EXECUTE sobre su variante
+-- (así un visitante o guía no puede invocar la variante de institución y saltarse
+-- RR-42). sp_reportar_incidencia (SECURITY INVOKER) despacha según p_rol.
 -- Autor: Mauricio
-CREATE OR REPLACE PROCEDURE sp_reportar_incidencia(p_rol VARCHAR, p_clave1 VARCHAR, p_clave2 VARCHAR,
-                                                   p_fecha_deteccion TIMESTAMP, p_fecha_estimada DATE,
-                                                   p_narrativa TEXT, p_severidad VARCHAR,
-                                                   p_hito_estado VARCHAR, p_hito_municipio VARCHAR,
-                                                   p_hito_parroquia VARCHAR, p_hito_nombre VARCHAR,
-                                                   p_via_estado VARCHAR, p_via_municipio VARCHAR, p_via_nombre VARCHAR,
-                                                   p_inicio_latitud NUMERIC, p_inicio_longitud NUMERIC,
-                                                   p_fin_latitud NUMERIC, p_fin_longitud NUMERIC)
+CREATE OR REPLACE PROCEDURE sp_reportar_incidencia_visitante(p_tipo_doc VARCHAR, p_num_doc VARCHAR,
+                                                             p_fecha_deteccion TIMESTAMP, p_fecha_estimada DATE,
+                                                             p_narrativa TEXT, p_severidad VARCHAR,
+                                                             p_hito_estado VARCHAR, p_hito_municipio VARCHAR,
+                                                             p_hito_parroquia VARCHAR, p_hito_nombre VARCHAR,
+                                                             p_via_estado VARCHAR, p_via_municipio VARCHAR, p_via_nombre VARCHAR,
+                                                             p_inicio_latitud NUMERIC, p_inicio_longitud NUMERIC,
+                                                             p_fin_latitud NUMERIC, p_fin_longitud NUMERIC)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
     v_generador incidencia.id_generador%TYPE;
     v_numero    incidencia.numero_reporte%TYPE;
-    v_estado    incidencia.estado%TYPE;
-    v_verifica  incidencia.rif_verifica%TYPE;
 BEGIN
-    v_estado := 'preliminar';
-    IF p_rol = 'visitante' THEN
-        SELECT id_generador INTO v_generador FROM visitante
-         WHERE tipo_documento = p_clave1 AND numero_documento = p_clave2;
-    ELSIF p_rol = 'guia' THEN
-        SELECT id_generador INTO v_generador FROM guia
-         WHERE num_registro_turistico = p_clave1 AND codigo_licencia = p_clave2;
-    ELSIF p_rol = 'ente' THEN
-        SELECT id_generador INTO v_generador FROM institucion WHERE rif_institucional = p_clave1;
-        v_estado := 'activo';
-        v_verifica := p_clave1;
-    END IF;
+    SELECT id_generador INTO v_generador FROM visitante
+     WHERE tipo_documento = p_tipo_doc AND numero_documento = p_num_doc;
     IF v_generador IS NULL THEN
         RAISE EXCEPTION 'RR-28: quien reporta la incidencia debe ser un generador de alertas';
     END IF;
@@ -1755,14 +1823,116 @@ BEGIN
                             severidad, id_generador, hito_estado, hito_municipio, hito_parroquia, hito_nombre,
                             via_estado, via_municipio, via_nombre, tramo_inicio_latitud, tramo_inicio_longitud,
                             tramo_fin_latitud, tramo_fin_longitud, rif_verifica)
-    VALUES (v_numero + 1, p_fecha_deteccion, p_fecha_estimada, p_narrativa, v_estado,
+    VALUES (v_numero + 1, p_fecha_deteccion, p_fecha_estimada, p_narrativa, 'preliminar',
             p_severidad, v_generador, p_hito_estado, p_hito_municipio, p_hito_parroquia, p_hito_nombre,
             p_via_estado, p_via_municipio, p_via_nombre, p_inicio_latitud, p_inicio_longitud,
-            p_fin_latitud, p_fin_longitud, v_verifica);
+            p_fin_latitud, p_fin_longitud, NULL);
 EXCEPTION
     WHEN OTHERS THEN
-        RAISE NOTICE 'sp_reportar_incidencia falló: %', SQLERRM;
+        RAISE NOTICE 'sp_reportar_incidencia_visitante falló: %', SQLERRM;
         RAISE;
+END $$;
+
+-- Autor: Mauricio
+CREATE OR REPLACE PROCEDURE sp_reportar_incidencia_guia(p_registro VARCHAR, p_licencia VARCHAR,
+                                                        p_fecha_deteccion TIMESTAMP, p_fecha_estimada DATE,
+                                                        p_narrativa TEXT, p_severidad VARCHAR,
+                                                        p_hito_estado VARCHAR, p_hito_municipio VARCHAR,
+                                                        p_hito_parroquia VARCHAR, p_hito_nombre VARCHAR,
+                                                        p_via_estado VARCHAR, p_via_municipio VARCHAR, p_via_nombre VARCHAR,
+                                                        p_inicio_latitud NUMERIC, p_inicio_longitud NUMERIC,
+                                                        p_fin_latitud NUMERIC, p_fin_longitud NUMERIC)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_generador incidencia.id_generador%TYPE;
+    v_numero    incidencia.numero_reporte%TYPE;
+BEGIN
+    SELECT id_generador INTO v_generador FROM guia
+     WHERE num_registro_turistico = p_registro AND codigo_licencia = p_licencia;
+    IF v_generador IS NULL THEN
+        RAISE EXCEPTION 'RR-28: quien reporta la incidencia debe ser un generador de alertas';
+    END IF;
+    SELECT MAX(numero_reporte) INTO v_numero FROM incidencia;
+    IF v_numero IS NULL THEN v_numero := 0; END IF;
+    INSERT INTO incidencia (numero_reporte, fecha_hora_deteccion, fecha_estimada_resolucion, narrativa, estado,
+                            severidad, id_generador, hito_estado, hito_municipio, hito_parroquia, hito_nombre,
+                            via_estado, via_municipio, via_nombre, tramo_inicio_latitud, tramo_inicio_longitud,
+                            tramo_fin_latitud, tramo_fin_longitud, rif_verifica)
+    VALUES (v_numero + 1, p_fecha_deteccion, p_fecha_estimada, p_narrativa, 'preliminar',
+            p_severidad, v_generador, p_hito_estado, p_hito_municipio, p_hito_parroquia, p_hito_nombre,
+            p_via_estado, p_via_municipio, p_via_nombre, p_inicio_latitud, p_inicio_longitud,
+            p_fin_latitud, p_fin_longitud, NULL);
+EXCEPTION
+    WHEN OTHERS THEN
+        RAISE NOTICE 'sp_reportar_incidencia_guia falló: %', SQLERRM;
+        RAISE;
+END $$;
+
+-- Autor: Mauricio
+CREATE OR REPLACE PROCEDURE sp_reportar_incidencia_ente(p_rif VARCHAR,
+                                                        p_fecha_deteccion TIMESTAMP, p_fecha_estimada DATE,
+                                                        p_narrativa TEXT, p_severidad VARCHAR,
+                                                        p_hito_estado VARCHAR, p_hito_municipio VARCHAR,
+                                                        p_hito_parroquia VARCHAR, p_hito_nombre VARCHAR,
+                                                        p_via_estado VARCHAR, p_via_municipio VARCHAR, p_via_nombre VARCHAR,
+                                                        p_inicio_latitud NUMERIC, p_inicio_longitud NUMERIC,
+                                                        p_fin_latitud NUMERIC, p_fin_longitud NUMERIC)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_generador incidencia.id_generador%TYPE;
+    v_numero    incidencia.numero_reporte%TYPE;
+BEGIN
+    SELECT id_generador INTO v_generador FROM institucion WHERE rif_institucional = p_rif;
+    IF v_generador IS NULL THEN
+        RAISE EXCEPTION 'RR-28: quien reporta la incidencia debe ser un generador de alertas';
+    END IF;
+    SELECT MAX(numero_reporte) INTO v_numero FROM incidencia;
+    IF v_numero IS NULL THEN v_numero := 0; END IF;
+    INSERT INTO incidencia (numero_reporte, fecha_hora_deteccion, fecha_estimada_resolucion, narrativa, estado,
+                            severidad, id_generador, hito_estado, hito_municipio, hito_parroquia, hito_nombre,
+                            via_estado, via_municipio, via_nombre, tramo_inicio_latitud, tramo_inicio_longitud,
+                            tramo_fin_latitud, tramo_fin_longitud, rif_verifica)
+    VALUES (v_numero + 1, p_fecha_deteccion, p_fecha_estimada, p_narrativa, 'activo',
+            p_severidad, v_generador, p_hito_estado, p_hito_municipio, p_hito_parroquia, p_hito_nombre,
+            p_via_estado, p_via_municipio, p_via_nombre, p_inicio_latitud, p_inicio_longitud,
+            p_fin_latitud, p_fin_longitud, p_rif);
+EXCEPTION
+    WHEN OTHERS THEN
+        RAISE NOTICE 'sp_reportar_incidencia_ente falló: %', SQLERRM;
+        RAISE;
+END $$;
+
+-- Despachador SECURITY INVOKER: conserva la firma usada por la aplicación y las
+-- pruebas, pero aplica los permisos del rol invocador sobre cada variante.
+-- Autor: Mauricio
+CREATE OR REPLACE PROCEDURE sp_reportar_incidencia(p_rol VARCHAR, p_clave1 VARCHAR, p_clave2 VARCHAR,
+                                                   p_fecha_deteccion TIMESTAMP, p_fecha_estimada DATE,
+                                                   p_narrativa TEXT, p_severidad VARCHAR,
+                                                   p_hito_estado VARCHAR, p_hito_municipio VARCHAR,
+                                                   p_hito_parroquia VARCHAR, p_hito_nombre VARCHAR,
+                                                   p_via_estado VARCHAR, p_via_municipio VARCHAR, p_via_nombre VARCHAR,
+                                                   p_inicio_latitud NUMERIC, p_inicio_longitud NUMERIC,
+                                                   p_fin_latitud NUMERIC, p_fin_longitud NUMERIC)
+LANGUAGE plpgsql SET search_path = public AS $$
+BEGIN
+    IF p_rol = 'visitante' THEN
+        CALL sp_reportar_incidencia_visitante(p_clave1, p_clave2, p_fecha_deteccion, p_fecha_estimada, p_narrativa,
+                                              p_severidad, p_hito_estado, p_hito_municipio, p_hito_parroquia, p_hito_nombre,
+                                              p_via_estado, p_via_municipio, p_via_nombre, p_inicio_latitud, p_inicio_longitud,
+                                              p_fin_latitud, p_fin_longitud);
+    ELSIF p_rol = 'guia' THEN
+        CALL sp_reportar_incidencia_guia(p_clave1, p_clave2, p_fecha_deteccion, p_fecha_estimada, p_narrativa,
+                                         p_severidad, p_hito_estado, p_hito_municipio, p_hito_parroquia, p_hito_nombre,
+                                         p_via_estado, p_via_municipio, p_via_nombre, p_inicio_latitud, p_inicio_longitud,
+                                         p_fin_latitud, p_fin_longitud);
+    ELSIF p_rol = 'ente' THEN
+        CALL sp_reportar_incidencia_ente(p_clave1, p_fecha_deteccion, p_fecha_estimada, p_narrativa,
+                                         p_severidad, p_hito_estado, p_hito_municipio, p_hito_parroquia, p_hito_nombre,
+                                         p_via_estado, p_via_municipio, p_via_nombre, p_inicio_latitud, p_inicio_longitud,
+                                         p_fin_latitud, p_fin_longitud);
+    ELSE
+        RAISE EXCEPTION 'RR-28: quien reporta la incidencia debe ser un generador de alertas';
+    END IF;
 END $$;
 
 -- Lee el estado de una incidencia y exige el estado esperado.

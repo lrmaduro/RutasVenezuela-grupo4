@@ -182,8 +182,8 @@ GRANT EXECUTE ON PROCEDURE
       sp_eliminar_via, sp_agregar_modalidad_via, sp_quitar_modalidad_via, sp_agregar_tridimensionalidad,
       sp_quitar_tridimensionalidad, sp_registrar_parada, sp_agregar_via_parada, sp_crear_ruta_fija,
       sp_agregar_parada_ruta, sp_agregar_catalogo, sp_renombrar_catalogo, sp_eliminar_catalogo,
-      sp_guardar_perfil_institucion, sp_reportar_incidencia, sp_verificar_incidencia, sp_descartar_incidencia,
-      sp_prorrogar_incidencia, sp_resolver_incidencia
+      sp_guardar_perfil_institucion, sp_reportar_incidencia, sp_reportar_incidencia_ente, sp_verificar_incidencia,
+      sp_descartar_incidencia, sp_prorrogar_incidencia, sp_resolver_incidencia
    TO rol_institucion;
 
 -- -----------------------------------------------------------------------------
@@ -200,8 +200,8 @@ GRANT EXECUTE ON PROCEDURE
 -- -----------------------------------------------------------------------------
 GRANT EXECUTE ON PROCEDURE
       sp_crear_experiencia, sp_agregar_hito_experiencia, sp_agregar_servicio_experiencia, sp_canjear_credencial,
-      sp_reportar_incidencia, sp_guardar_perfil_guia, sp_quitar_especialidades, sp_agregar_especialidad,
-      sp_agregar_idioma_guia, sp_quitar_idioma_guia
+      sp_reportar_incidencia, sp_reportar_incidencia_guia, sp_guardar_perfil_guia, sp_quitar_especialidades,
+      sp_agregar_especialidad, sp_agregar_idioma_guia, sp_quitar_idioma_guia
    TO rol_guia;
 
 -- -----------------------------------------------------------------------------
@@ -211,7 +211,8 @@ GRANT EXECUTE ON PROCEDURE
       sp_crear_ruta_dinamica, sp_agregar_hito_ruta, sp_agregar_modalidad_ruta, sp_registrar_paso,
       sp_modificar_paso, sp_eliminar_paso, sp_registrar_recorrido, sp_modificar_recorrido, sp_eliminar_recorrido,
       sp_emitir_credencial, sp_emitir_credencial_experiencia, sp_cancelar_credencial, sp_registrar_evaluacion,
-      sp_reportar_incidencia, sp_guardar_perfil_visitante, sp_quitar_accesibilidades, sp_agregar_accesibilidad
+      sp_reportar_incidencia, sp_reportar_incidencia_visitante, sp_guardar_perfil_visitante,
+      sp_quitar_accesibilidades, sp_agregar_accesibilidad
    TO rol_visitante;
 
 -- -----------------------------------------------------------------------------
@@ -235,7 +236,8 @@ GRANT EXECUTE ON PROCEDURE
       sp_registrar_servicio, sp_modificar_servicio, sp_eliminar_servicio,
       sp_crear_experiencia, sp_agregar_hito_experiencia, sp_agregar_servicio_experiencia,
       sp_emitir_credencial, sp_emitir_credencial_experiencia, sp_cancelar_credencial, sp_canjear_credencial,
-      sp_reportar_incidencia, sp_verificar_incidencia, sp_descartar_incidencia, sp_prorrogar_incidencia,
+      sp_reportar_incidencia, sp_reportar_incidencia_visitante, sp_reportar_incidencia_guia,
+      sp_reportar_incidencia_ente, sp_verificar_incidencia, sp_descartar_incidencia, sp_prorrogar_incidencia,
       sp_resolver_incidencia, sp_registrar_evaluacion
    TO rol_app;
 
