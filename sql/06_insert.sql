@@ -1,6 +1,4 @@
--- =============================================================================
---  RutasVenezuela · Sistemas de Bases de Datos (INFO-02012) · NRC 16375 · Grupo 4
---  06_insert.sql · Datos de prueba.
+
 --  Orden de dependencias:
 --    1. Territorio (Mauricio)
 --    2. Actores y servicios (Luis)
@@ -9,19 +7,8 @@
 --    5. Oferta y acceso (Luis)
 --    6. Historial de recorridos (Carlota), pasos e incidencias (Mauricio)
 --    7. Evaluaciones (Luis)
---  Los identificadores de generador, validador e incidencia se escriben a mano.
---  Las incidencias activas vencen entre febrero y abril de 2027 (contando su
---  prórroga), porque RR-44 no admite una activa con la fecha límite pasada.
---  El guía inicia sesión con su registro y su licencia (RNT-2301 LG-9001).
---  Contraseña de todas las cuentas de prueba: Prueba2026. Se guarda como
---  'sha256$' seguido del SHA-256 en hexadecimal de esa contraseña.
---  Los elementos de cada ruta (hitos y paradas) se insertan uno por uno en el
---  orden del recorrido, porque el trigger de RR-21 exige orden = cantidad + 1.
--- =============================================================================
 
--- =============================================================================
 -- 1. TERRITORIO · Autor: Mauricio
--- =============================================================================
 BEGIN;
 
 -- Autor: Mauricio · RR-01
@@ -135,9 +122,9 @@ INSERT INTO parroquia (nombre_estado, nombre_municipio, nombre) VALUES
 
 COMMIT;
 
--- =============================================================================
+
 -- 2. ACTORES Y SERVICIOS · Autor: Luis
--- =============================================================================
+
 BEGIN;
 
 -- Autor: Luis
@@ -332,9 +319,9 @@ INSERT INTO servicio (rif_comercio, nombre, tipologia) VALUES
 
 COMMIT;
 
--- =============================================================================
+
 -- 3. PATRIMONIO Y REALIDAD AUMENTADA · Autor: Mauricio
--- =============================================================================
+
 BEGIN;
 
 -- Autor: Mauricio
@@ -894,9 +881,8 @@ INSERT INTO anclaje_hipervinculo (id_recurso_3d, hipervinculo) VALUES
 
 COMMIT;
 
--- =============================================================================
+
 -- 4. RED DE MOVILIDAD Y RUTAS · Autor: Carlota
--- =============================================================================
 BEGIN;
 
 -- Autor: Carlota
@@ -1459,9 +1445,9 @@ INSERT INTO adscrito_a (guia_registro, guia_licencia, ruta_estado, ruta_municipi
 
 COMMIT;
 
--- =============================================================================
+
 -- 5. OFERTA Y ACCESO · Autor: Luis
--- =============================================================================
+
 BEGIN;
 
 -- Autor: Luis · RR-30, RR-31, RR-32
@@ -1568,9 +1554,9 @@ INSERT INTO credencial (codigo_verificacion, fecha_hora_visita, monto_abonado, c
 
 COMMIT;
 
--- =============================================================================
+
 -- 6. HISTORIAL DE RECORRIDOS, PASOS E INCIDENCIAS · Autores: Carlota y Mauricio
--- =============================================================================
+
 BEGIN;
 
 -- Autor: Carlota
@@ -1723,9 +1709,9 @@ INSERT INTO incidencia (numero_reporte, fecha_hora_deteccion, fecha_estimada_res
 
 COMMIT;
 
--- =============================================================================
+
 -- 7. EVALUACIONES · Autor: Luis
--- =============================================================================
+
 BEGIN;
 
 -- Autor: Luis · RR-45, RR-46, RR-47, RR-48, RR-49

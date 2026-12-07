@@ -1,10 +1,4 @@
--- =============================================================================
---  RutasVenezuela · Sistemas de Bases de Datos (INFO-02012) · NRC 16375 · Grupo 4
---  04_indices.sql · Diseño físico. Índices B+-tree secundarios (los de clave
---  primaria y UNIQUE los crea el motor). Se crean pocos para no frenar las
---  inserciones; cada uno indica la consulta que acelera y el caso de la
---  práctica de índices que lo justifica.
--- =============================================================================
+
 
 -- Búsqueda de hitos por nombre sin distinguir mayúsculas (pantalla de hitos de
 -- la aplicación y consulta C01). Un WHERE UPPER(nombre) LIKE ... no puede usar

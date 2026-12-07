@@ -1,13 +1,5 @@
--- =============================================================================
---  RutasVenezuela · Sistemas de Bases de Datos (INFO-02012) · NRC 16375 · Grupo 4
---  03_alter.sql · Valores por defecto (DEFAULT) y restricciones explícitas de
---  tabla. Nomenclatura: exp_<tabla>_r_<n>, con n = número de la RR del Impreso 2.
---  Las restricciones que necesitan otras tablas van en 05_integridad.sql.
--- =============================================================================
 
--- -----------------------------------------------------------------------------
 -- 1. Valores por defecto
--- -----------------------------------------------------------------------------
 -- Autor: Luis
 ALTER TABLE credencial
     ALTER COLUMN estado SET DEFAULT 'emitido';
@@ -24,9 +16,8 @@ ALTER TABLE incidencia
 ALTER TABLE evaluacion
     ALTER COLUMN fecha_emision SET DEFAULT CURRENT_DATE;   -- excepción: CURRENT_DATE para la fecha de emisión
 
--- -----------------------------------------------------------------------------
+
 -- 2. Restricciones explícitas de tabla
--- -----------------------------------------------------------------------------
 -- RR-04: en el horario de visita la hora de apertura es menor que la de cierre.
 -- Autor: Mauricio
 ALTER TABLE horario_visita

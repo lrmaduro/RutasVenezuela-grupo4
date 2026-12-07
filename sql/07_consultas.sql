@@ -10,6 +10,7 @@
 --  sesión iniciada.
 -- =============================================================================
 
+
 -- RR-44: incidencias vigentes: activas cuya fecha límite (la prórroga o, si no
 -- hay, la fecha estimada) no ha pasado. La usan v_parada_via y los reportes.
 -- Autor: Mauricio
@@ -33,9 +34,9 @@ SELECT a.codigo_terminal, a.via_estado, a.via_municipio, a.via_nombre, v.estado_
   JOIN via v
     ON v.nombre_estado = a.via_estado AND v.nombre_municipio = a.via_municipio AND v.nombre = a.via_nombre;
 
--- =============================================================================
+
 -- 1. CONSULTAS DE VALOR AGREGADO
--- =============================================================================
+
 
 -- C01 · RF-VA-01: ficha de un hito (ubicación, estado, categorías) y las rutas
 -- donde está incluido. Una fila por cada categoría y ruta.
@@ -226,13 +227,10 @@ SELECT e.ruta_estado, e.ruta_municipio, e.ruta_nombre, e.titulo, e.descripcion, 
    AND (e.fecha_vencimiento IS NULL OR e.fecha_vencimiento >= CURRENT_DATE)   -- excepción: CURRENT_DATE para comparar con hoy
  ORDER BY e.fecha_activacion DESC, e.titulo;
 
--- =============================================================================
--- 2. VISTAS DE LA APLICACIÓN
--- =============================================================================
 
--- -----------------------------------------------------------------------------
+-- 2. VISTAS DE LA APLICACIÓN
+
 -- 2.1 Territorio y catálogos
--- -----------------------------------------------------------------------------
 -- Autor: Mauricio
 CREATE VIEW va_territorio AS
 SELECT nombre_estado AS estado, nombre_municipio AS municipio, nombre AS parroquia
@@ -257,9 +255,8 @@ SELECT i.nombre,
   FROM idioma i
  ORDER BY i.nombre;
 
--- -----------------------------------------------------------------------------
+
 -- 2.2 Patrimonio (los anclajes de realidad aumentada se leen con vc05_anclajes)
--- -----------------------------------------------------------------------------
 -- Autor: Mauricio
 CREATE VIEW va_hito_evento AS
 SELECT p.hito_estado, p.hito_municipio, p.hito_parroquia, p.hito_nombre, e.nombre, e.fecha_inicio, e.fecha_fin
@@ -278,9 +275,8 @@ SELECT c.hito_estado, c.hito_municipio, c.hito_parroquia, c.hito_nombre, p.nombr
    AND h.nombre_parroquia = c.hito_parroquia AND h.nombre = c.hito_nombre
  ORDER BY distancia_m;
 
--- -----------------------------------------------------------------------------
+
 -- 2.3 Red de movilidad
--- -----------------------------------------------------------------------------
 -- Autor: Carlota
 CREATE VIEW va_parada AS
 SELECT p.codigo_terminal, p.nombre, p.tarifa_basica, p.adecuacion_discapacidad, p.latitud, p.longitud,
@@ -310,9 +306,8 @@ SELECT via_estado, via_municipio, via_nombre, tridimensionalidad
   FROM via_tridimensionalidad
  ORDER BY tridimensionalidad;
 
--- -----------------------------------------------------------------------------
+
 -- 2.4 Rutas
--- -----------------------------------------------------------------------------
 -- Autor: Carlota
 CREATE VIEW va_ruta AS
 SELECT r.nombre_estado AS estado, r.nombre_municipio AS municipio, r.nombre, r.duracion_estimada,
@@ -387,9 +382,8 @@ SELECT ruta_estado, ruta_municipio, ruta_nombre, guia_registro, guia_licencia
   FROM adscrito_a
  ORDER BY guia_registro;
 
--- -----------------------------------------------------------------------------
+
 -- 2.5 Actores
--- -----------------------------------------------------------------------------
 -- Autor: Luis
 CREATE VIEW va_guia AS
 SELECT num_registro_turistico, codigo_licencia, acreditacion, anios_trayectoria, tarifa_horaria,
@@ -471,9 +465,8 @@ SELECT tipo_doc_visitante, num_doc_visitante, 'H', hito_estado, hito_municipio, 
   FROM registra_fecha_hora
  ORDER BY 8 DESC;
 
--- -----------------------------------------------------------------------------
+
 -- 2.6 Oferta y acceso
--- -----------------------------------------------------------------------------
 -- Autor: Luis
 CREATE VIEW va_servicio AS
 SELECT s.rif_comercio, c.razon_social, s.nombre, s.tipologia,
@@ -523,12 +516,13 @@ SELECT c.codigo_verificacion, c.fecha_hora_visita, c.monto_abonado, c.cantidad_b
   LEFT JOIN guia g ON g.id_validador = c.id_validador
  ORDER BY c.fecha_hora_visita DESC;
 
--- -----------------------------------------------------------------------------
+
 -- 2.7 Incidencias y evaluaciones
 -- -----------------------------------------------------------------------------
 -- No muestra el documento del visitante que reporta. estado_mostrado dice «vencida»
 -- si la incidencia sigue activa y pasó su fecha límite: la prórroga o, si no hay,
 -- la fecha estimada (RR-44).
+-- No muestra el documento del visitante que reporta.
 -- Autor: Mauricio
 CREATE VIEW va_incidencia AS
 SELECT i.numero_reporte, i.fecha_hora_deteccion, i.fecha_estimada_resolucion, i.fecha_prorroga, i.justificacion,

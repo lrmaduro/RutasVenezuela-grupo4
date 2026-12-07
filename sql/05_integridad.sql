@@ -1,26 +1,4 @@
--- =============================================================================
---  RutasVenezuela · Sistemas de Bases de Datos (INFO-02012) · NRC 16375 · Grupo 4
---  05_integridad.sql · Restricciones explícitas que necesitan otras tablas
---  (triggers), funciones y procedimientos almacenados en PL/pgSQL.
---
---  Cómo se cumplen las cardinalidades mínimas («al menos uno»):
---    a) Los procedimientos sp_registrar_* / sp_crear_* insertan el padre junto
---       con su primer hijo; los hijos adicionales se agregan con sp_agregar_*.
---    b) Un trigger BEFORE DELETE en la tabla hija impide borrar el último hijo
---       mientras el padre exista. Si se borra el padre, los hijos se van en
---       cascada y el trigger lo permite (el padre ya no existe).
---  Cada función de trigger pertenece a una sola tabla; si la regla es la misma
---  al insertar y al modificar, una función atiende los dos eventos.
---  Los procedimientos que llama la aplicación son SECURITY DEFINER (se ejecutan
---  con los permisos del dueño, como los «definer rights» de Oracle): el usuario
---  de la aplicación no tiene permisos sobre las tablas.
---  Los mensajes de error empiezan por el número de la restricción (RR-xx).
---  Los procedimientos de varios pasos avisan del fallo en su sección EXCEPTION y
---  vuelven a lanzar el error con RAISE: el bloque deshace lo que hizo y quien
---  llamó recibe el mensaje original. No usan COMMIT ni ROLLBACK porque en
---  PostgreSQL un procedimiento SECURITY DEFINER no puede terminar la transacción;
---  la confirma o la deshace quien lo llama.
--- =============================================================================
+
 
 -- -----------------------------------------------------------------------------
 -- Limpieza: 01_drop.sql borra las tablas (y con ellas triggers y vistas), pero
@@ -88,9 +66,8 @@ DROP PROCEDURE IF EXISTS sp_quitar_accesibilidades;   -- excepción: IF EXISTS p
 DROP PROCEDURE IF EXISTS sp_agregar_accesibilidad;   -- excepción: IF EXISTS para poder ejecutar el script varias veces
 DROP PROCEDURE IF EXISTS sp_registrar_visitante;   -- excepción: IF EXISTS para poder ejecutar el script varias veces
 
--- -----------------------------------------------------------------------------
+
 -- 0. Funciones de apoyo
--- -----------------------------------------------------------------------------
 -- Día de la semana en español de una fecha y hora (RR-36: horario por día).
 -- Autor: Mauricio
 CREATE OR REPLACE FUNCTION fn_dia_semana(p_momento TIMESTAMP)
@@ -175,9 +152,7 @@ BEGIN
        AND NOT EXISTS (SELECT 1 FROM visitante WHERE tipo_documento = p_tipo_doc AND numero_documento = p_num_doc);
 END $$;
 
--- =============================================================================
 -- 1. TERRITORIO · Autor: Mauricio
--- =============================================================================
 -- RR-01: todo estado tiene al menos un municipio.
 -- Autor: Mauricio
 CREATE OR REPLACE FUNCTION fn_t_municipio_borrar() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -269,9 +244,8 @@ BEGIN
     END IF;
 END $$;
 
--- =============================================================================
+
 -- 2. PATRIMONIO Y REALIDAD AUMENTADA · Autor: Mauricio
--- =============================================================================
 -- RR-07: todo hito pertenece a al menos una categoría.
 -- Autor: Mauricio
 CREATE OR REPLACE FUNCTION fn_t_clasificado_en_borrar() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -410,9 +384,8 @@ BEGIN
     END IF;
 END $$;
 
--- =============================================================================
+
 -- 3. RED DE MOVILIDAD · Autor: Carlota
--- =============================================================================
 -- RR-12: toda vía permite al menos una modalidad.
 -- Autor: Carlota
 CREATE OR REPLACE FUNCTION fn_t_permite_borrar() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -614,9 +587,8 @@ BEGIN
     VALUES (p_codigo, p_via_estado, p_via_municipio, p_via_nombre);
 END $$;
 
--- =============================================================================
+
 -- 4. RUTAS · Autor: Carlota
--- =============================================================================
 -- RR-17: una ruta es fija o dinámica, no ambas, y no puede quedar sin tipo.
 -- Autor: Carlota
 CREATE OR REPLACE FUNCTION fn_t_fija_insertar() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -1028,9 +1000,8 @@ BEGIN
     END IF;
 END $$;
 
--- =============================================================================
+
 -- 5. ACTORES · Autor: Luis
--- =============================================================================
 -- RR-27: todo guía domina al menos un idioma.
 -- Autor: Luis
 CREATE OR REPLACE FUNCTION fn_t_domina_borrar() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -1343,9 +1314,8 @@ BEGIN
     END IF;
 END $$;
 
--- =============================================================================
+
 -- 6. OFERTA Y ACCESO · Autor: Luis
--- =============================================================================
 -- RR-32: toda experiencia incluye al menos un hito o integra al menos un servicio.
 -- Autor: Luis
 CREATE OR REPLACE FUNCTION fn_experiencia_vacia(p_titulo VARCHAR, p_fecha DATE)
@@ -1680,9 +1650,8 @@ BEGIN
     RAISE NOTICE 'Credenciales vencidas: %', p_vencidas;
 END $$;
 
--- =============================================================================
+
 -- 7. INCIDENCIAS · Autor: Mauricio
--- =============================================================================
 -- RR-42: la incidencia de un visitante o guía está preliminar si y solo si
 -- ninguna institución la verificó.
 -- RR-44: una incidencia solo está activa hasta su fecha estimada de resolución
@@ -1835,9 +1804,8 @@ BEGIN
     UPDATE incidencia SET estado = 'resuelto', rif_cierra = p_rif WHERE numero_reporte = p_numero;
 END $$;
 
--- =============================================================================
+
 -- 8. EVALUACIONES · Autor: Luis
--- =============================================================================
 -- RR-47: la evaluación de una ruta exige que el visitante la haya realizado
 -- antes de emitirla; RR-48: la de un hito, que haya registrado su paso por él.
 -- RR-49: verificacion_recorrido es derivado y lo calcula este trigger.
@@ -1964,11 +1932,10 @@ EXCEPTION
         RAISE;
 END $$;
 
--- =============================================================================
+
 -- 9. APOYO DE CONSULTAS Y REPORTES
 --    Las funciones que leen tablas son SECURITY DEFINER: las llaman las vistas de
 --    07 y 08, y quien consulta una vista no tiene permisos sobre las tablas.
--- =============================================================================
 
 -- RF-VA-03: minutos de traslado para una distancia en km. Supuesto: velocidad
 -- media de 30 km/h (2 minutos por km). Es el único lugar donde está ese valor.

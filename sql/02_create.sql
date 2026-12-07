@@ -1,22 +1,5 @@
--- =============================================================================
---  RutasVenezuela · Sistemas de Bases de Datos (INFO-02012) · NRC 16375 · Grupo 4
---  02_create.sql · Creación de las 48 tablas (CREATE TABLE) · PostgreSQL
---
---  Nomenclatura aplicada (estándar del curso):
---    · Columnas: tipo de dato y nulidad explícita (NULL | NOT NULL).
---    · Clave primaria        : pk_<tabla>
---    · Clave alterna (UNIQUE): ak_<tabla>[_<detalle>]
---    · Clave foránea         : fk_<tabla1>_<tabla2>[_<rol>]
---    · CHECK de dominio      : dom_<tabla>_<columna>
---    · Las restricciones explícitas de tabla exp_<tabla>_r_<n> (n = número de la
---      RR del Impreso 2) y los valores DEFAULT se agregan en 03_alter.sql.
---    · Municipio y parroquia se borran en cascada con su estado o municipio: así
---      se puede eliminar un nivel vacío del territorio sin violar RR-01 y RR-02.
--- =============================================================================
-
--- =============================================================================
 -- 1. MÓDULO TERRITORIO
--- =============================================================================
+
 -- Autor: Mauricio
 CREATE TABLE estado (
     nombre                  VARCHAR(60)   NOT NULL,
@@ -42,9 +25,9 @@ CREATE TABLE parroquia (
         REFERENCES municipio (nombre_estado, nombre) ON UPDATE CASCADE ON DELETE CASCADE
 );
 
--- =============================================================================
+
 -- 2. MÓDULO ACTORES (va antes que Patrimonio y Rutas por dependencias de FK)
--- =============================================================================
+
 -- Autor: Luis
 CREATE TABLE idioma (
     nombre                  VARCHAR(40)   NOT NULL,
@@ -197,9 +180,7 @@ CREATE TABLE institucion (
         REFERENCES generador (id_generador)
 );
 
--- =============================================================================
 -- 3. MÓDULO PATRIMONIO Y REALIDAD AUMENTADA
--- =============================================================================
 -- Autor: Mauricio
 CREATE TABLE hito (
     nombre_estado           VARCHAR(60)   NOT NULL,
@@ -356,10 +337,7 @@ CREATE TABLE registra_fecha_hora (
         (tipo_doc_visitante, num_doc_visitante, hito_estado, hito_municipio, hito_parroquia, hito_nombre)
         ON UPDATE CASCADE ON DELETE CASCADE
 );
-
--- =============================================================================
 -- 4. MÓDULO RED DE MOVILIDAD
--- =============================================================================
 -- Autor: Carlota
 CREATE TABLE modalidad (
     nombre                  VARCHAR(40)   NOT NULL,
@@ -473,9 +451,7 @@ CREATE TABLE cercana_a (
         ON UPDATE CASCADE ON DELETE CASCADE
 );
 
--- =============================================================================
 -- 5. MÓDULO RUTAS
--- =============================================================================
 -- Autor: Carlota
 CREATE TABLE ruta (
     nombre_estado           VARCHAR(60)   NOT NULL,
@@ -652,9 +628,7 @@ CREATE TABLE realiza_fecha_hora (
         ON UPDATE CASCADE ON DELETE CASCADE
 );
 
--- =============================================================================
 -- 6. MÓDULO OFERTA Y ACCESO
--- =============================================================================
 -- Autor: Luis
 CREATE TABLE experiencia (
     titulo                  VARCHAR(150)  NOT NULL,
@@ -757,9 +731,8 @@ CREATE TABLE integra (
         REFERENCES servicio (rif_comercio, nombre) ON UPDATE CASCADE
 );
 
--- =============================================================================
 -- 7. MÓDULO INCIDENCIAS
--- =============================================================================
+
 -- Autor: Mauricio
 CREATE TABLE incidencia (
     numero_reporte            INTEGER       NOT NULL,
@@ -800,9 +773,9 @@ CREATE TABLE incidencia (
     CONSTRAINT dom_incidencia_severidad CHECK (severidad IN ('bajo', 'medio', 'crítico'))
 );
 
--- =============================================================================
+
 -- 8. MÓDULO EVALUACIONES
--- =============================================================================
+
 -- Autor: Luis
 CREATE TABLE evaluacion (
     codigo_resena           VARCHAR(40)   NOT NULL,

@@ -1,13 +1,4 @@
--- =============================================================================
---  RutasVenezuela · Sistemas de Bases de Datos (INFO-02012) · NRC 16375 · Grupo 4
---  08_reportes.sql · Vistas de los 7 reportes (vr01 a vr07).
---  Cada vista tiene las columnas de parámetros (para el WHERE) y las de salida.
---  Cuando un parámetro obliga a contar después de filtrar (un rango de fechas, por
---  ejemplo), la vista deja el detalle y el reporte es la consulta «Uso» de su
---  comentario, con GROUP BY. web/server.js ejecuta esas mismas consultas.
---  Las listas (categorías, rutas, hitos, servicios) van separadas por «; ».
---  «Incidencia activa» es la incidencia vigente de RR-44 (v_incidencia_vigente).
--- =============================================================================
+
 
 -- REP-01 · RF-REP-01: afluencia de visitantes por hito y ruta. Una fila por cada
 -- paso por un hito o recorrido de una ruta. visitante_extranjero repite el

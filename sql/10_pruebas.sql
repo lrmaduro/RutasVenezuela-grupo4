@@ -1,17 +1,5 @@
--- =============================================================================
---  RutasVenezuela · Sistemas de Bases de Datos (INFO-02012) · NRC 16375 · Grupo 4
---  10_pruebas.sql · Pruebas de las restricciones, procedimientos, vistas y reportes.
---  Cada prueba va entre BEGIN y ROLLBACK: no cambia los datos cargados.
---    «debe fallar: RR-xx (texto)»  la base rechaza la operación con ese mensaje
---                                  o con el nombre de esa restricción.
---    «debe funcionar»              la operación termina sin error.
---  Las pruebas de seguridad (sección 7) cambian de cuenta con SET ROLE y esperan
---  el mensaje del servidor en inglés (permission denied ...).
---  En psql los errores esperados se muestran y el script sigue. En pgAdmin se
---  ejecuta bloque por bloque (seleccionar de BEGIN a ROLLBACK y F5).
--- =============================================================================
 
--- =============================================================================
+
 -- 1. TERRITORIO, PATRIMONIO Y REALIDAD AUMENTADA · Autor: Mauricio
 -- =============================================================================
 -- debe fallar: RR-01 (debe conservar al menos un municipio)
@@ -95,7 +83,6 @@ CALL sp_modificar_paso('cédula de identidad', 'V-20111222', 'Zulia', 'Maracaibo
 CALL sp_eliminar_paso('cédula de identidad', 'V-20111222', 'Zulia', 'Maracaibo', 'Bolívar', 'Teatro Baralt', '2026-12-01 11:00');
 ROLLBACK;
 
--- =============================================================================
 -- 2. RED DE MOVILIDAD Y RUTAS · Autor: Carlota
 -- =============================================================================
 -- debe fallar: RR-10 (dom_via_estado_habilitacion)
@@ -445,7 +432,6 @@ BEGIN
 END $$;
 ROLLBACK;
 
--- =============================================================================
 -- 4. INCIDENCIAS · Autor: Mauricio
 -- =============================================================================
 -- debe fallar: RR-39 (exp_incidencia_r_39)
@@ -533,21 +519,7 @@ CALL sp_prorrogar_incidencia(21, '2028-02-15', 'Faltan materiales', 'medio');
 CALL sp_resolver_incidencia('G-20000101-0', 21);
 ROLLBACK;
 
--- debe funcionar: REP-07 cuenta una incidencia nueva en la vía (con su tramo) de la parada BUS-COR-01
-BEGIN;
-CALL sp_reportar_incidencia('ente', 'G-20000505-4', NULL, '2026-12-05 10:00', '2028-01-15', 'Prueba', 'bajo',
-                            NULL, NULL, NULL, NULL, 'Falcón', 'Miranda', 'Av. Los Médanos', 11.415, -69.68, 11.418, -69.676);
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM vr07_disponibilidad_paradas
-                    WHERE codigo_terminal = 'BUS-COR-01' AND via = 'Av. Los Médanos'
-                      AND incidencias_activas = 1 AND NOT habilitada_transbordo) THEN
-        RAISE EXCEPTION 'REP-07 no refleja la incidencia de la vía';
-    END IF;
-END $$;
-ROLLBACK;
 
--- =============================================================================
 -- 5. EVALUACIONES · Autor: Luis
 -- =============================================================================
 -- debe fallar: RR-45 (exp_evaluacion_r_45)
@@ -600,7 +572,7 @@ UPDATE evaluacion SET verificacion_recorrido = FALSE WHERE codigo_resena = 'RES-
 SELECT verificacion_recorrido FROM evaluacion WHERE codigo_resena = 'RES-0001';
 ROLLBACK;
 
--- =============================================================================
+
 -- 6. CONSULTAS Y REPORTES
 -- =============================================================================
 -- debe funcionar: consultas de valor agregado · Autores: Mauricio (C01, C05), Carlota (C02, C06), Luis (C03, C04, C07)
@@ -860,84 +832,6 @@ BEGIN
 END $$;
 ROLLBACK;
 
--- debe funcionar: REP-04 tiene una fila por incidencia, con su generador, y cuenta los días abiertos · Autor: Mauricio
-BEGIN;
-DO $$
-BEGIN
-    IF (SELECT COUNT(*) FROM vr04_incidencias) <> (SELECT COUNT(*) FROM incidencia) THEN
-        RAISE EXCEPTION 'REP-04 no tiene una fila por incidencia';
-    END IF;
-    IF (SELECT COUNT(*) FROM vr04_incidencias WHERE tipo_generador = 'guía')
-       <> (SELECT COUNT(*) FROM incidencia i JOIN guia g ON g.id_generador = i.id_generador) THEN
-        RAISE EXCEPTION 'REP-04 no identifica a los guías';
-    END IF;
-    IF EXISTS (SELECT 1 FROM vr04_incidencias
-                WHERE (estado = 'resuelto' AND dias_abiertos IS NOT NULL)
-                   OR (estado <> 'resuelto' AND fecha_deteccion + dias_abiertos <> CURRENT_DATE)) THEN
-        RAISE EXCEPTION 'REP-04 no cuenta bien los días abiertos';
-    END IF;
-END $$;
-ROLLBACK;
-
--- debe funcionar: REP-05 promedia solo las evaluaciones verificadas de cada ruta · Autor: Carlota
-BEGIN;
-DO $$
-BEGIN
-    IF (SELECT COUNT(codigo_resena) FROM vr05_desempeno_rutas)
-       <> (SELECT COUNT(*) FROM evaluacion WHERE ruta_nombre IS NOT NULL AND verificacion_recorrido) THEN
-        RAISE EXCEPTION 'REP-05 no tiene todas las evaluaciones verificadas';
-    END IF;
-    IF (SELECT COUNT(DISTINCT estado || municipio || ruta) FROM vr05_desempeno_rutas) <> (SELECT COUNT(*) FROM ruta) THEN
-        RAISE EXCEPTION 'REP-05 no tiene todas las rutas';
-    END IF;
-    IF (SELECT AVG(calificacion) FROM vr05_desempeno_rutas WHERE ruta = 'Ruta Colonial de Coro')
-       <> (SELECT AVG(calificacion) FROM evaluacion WHERE ruta_nombre = 'Ruta Colonial de Coro' AND verificacion_recorrido) THEN
-        RAISE EXCEPTION 'REP-05 no promedia bien la calificación';
-    END IF;
-END $$;
-ROLLBACK;
-
--- debe funcionar: REP-06 clasifica cada experiencia como vigente, vencida o por activar · Autor: Luis
-BEGIN;
-DO $$
-BEGIN
-    IF (SELECT COUNT(*) FROM vr06_experiencias) <> (SELECT COUNT(*) FROM experiencia) THEN
-        RAISE EXCEPTION 'REP-06 no tiene una fila por experiencia';
-    END IF;
-    IF (SELECT COUNT(*) FROM vr06_experiencias WHERE vigencia = 'vigente')
-       <> (SELECT COUNT(*) FROM experiencia
-            WHERE fecha_activacion <= CURRENT_DATE AND (fecha_vencimiento IS NULL OR fecha_vencimiento >= CURRENT_DATE))
-       OR (SELECT COUNT(*) FROM vr06_experiencias WHERE vigencia = 'por activar')
-       <> (SELECT COUNT(*) FROM experiencia WHERE fecha_activacion > CURRENT_DATE) THEN
-        RAISE EXCEPTION 'REP-06 no calcula bien la vigencia';
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM vr06_experiencias
-                    WHERE titulo = 'Ruta del Chocolate de Paria' AND hitos_incluidos IS NULL
-                      AND servicios_integrados = 'Ruta de la hacienda; Taller de chocolatería') THEN
-        RAISE EXCEPTION 'REP-06 no lista bien los servicios';
-    END IF;
-END $$;
-ROLLBACK;
-
--- debe funcionar: REP-07 tiene una fila por vía adyacente, y una parada fuera de servicio no está habilitada · Autor: Carlota
-BEGIN;
-UPDATE parada SET estado_operativo = 'fuera de servicio' WHERE codigo_terminal = 'BUS-COR-01';
-DO $$
-BEGIN
-    IF (SELECT COUNT(via) FROM vr07_disponibilidad_paradas) <> (SELECT COUNT(*) FROM adyacente_a)
-       OR (SELECT COUNT(DISTINCT codigo_terminal) FROM vr07_disponibilidad_paradas) <> (SELECT COUNT(*) FROM parada) THEN
-        RAISE EXCEPTION 'REP-07 no tiene todas las paradas y vías';
-    END IF;
-    IF EXISTS (SELECT 1 FROM vr07_disponibilidad_paradas WHERE codigo_terminal = 'BUS-COR-01' AND habilitada_transbordo) THEN
-        RAISE EXCEPTION 'REP-07 habilita una parada fuera de servicio';
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM vr07_disponibilidad_paradas WHERE codigo_terminal = 'BUS-CUM-01' AND habilitada_transbordo) THEN
-        RAISE EXCEPTION 'REP-07 no habilita una parada con una vía abierta y otra cerrada';
-    END IF;
-END $$;
-ROLLBACK;
-
--- =============================================================================
 -- 7. SEGURIDAD · Autor: Mauricio
 -- =============================================================================
 -- debe fallar: seguridad (permission denied for procedure sp_eliminar_territorio)

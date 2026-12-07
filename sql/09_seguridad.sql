@@ -18,9 +18,8 @@
 --    ALTER USER <cuenta> WITH PASSWORD '...' y no se usan en producción.
 -- =============================================================================
 
--- -----------------------------------------------------------------------------
+
 -- 1. Limpieza para poder ejecutar el script varias veces
--- -----------------------------------------------------------------------------
 -- Un rol con privilegios otorgados no se puede borrar: primero se le quitan.
 DO $$
 DECLARE
@@ -51,9 +50,8 @@ DROP ROLE IF EXISTS rol_visitante;     -- excepción: IF EXISTS para poder ejecu
 DROP ROLE IF EXISTS rol_reportes;      -- excepción: IF EXISTS para poder ejecutar el script varias veces
 DROP ROLE IF EXISTS rol_app;           -- excepción: IF EXISTS para poder ejecutar el script varias veces
 
--- -----------------------------------------------------------------------------
+
 -- 2. Roles y cuentas
--- -----------------------------------------------------------------------------
 CREATE ROLE rol_administrador;
 CREATE ROLE rol_institucion;
 CREATE ROLE rol_comercio;
@@ -78,14 +76,13 @@ GRANT rol_visitante     TO u_visitante;
 GRANT rol_reportes      TO u_reportes;
 GRANT rol_app           TO u_app;
 
--- -----------------------------------------------------------------------------
+
 -- 3. Privilegios de sistema
 --      Oracle                                PostgreSQL
 --      CREATE SESSION                        CONNECT sobre la base de datos
 --      CREATE TABLE / VIEW / PROCEDURE       CREATE sobre el esquema
 --      (no existe)                           USAGE sobre el esquema: ver sus objetos
 --    Todos los roles se conectan y usan el esquema; solo el administrador crea.
--- -----------------------------------------------------------------------------
 REVOKE ALL ON SCHEMA public FROM PUBLIC;   -- excepción: PUBLIC, PostgreSQL le da el uso del esquema por defecto
 GRANT USAGE ON SCHEMA public               -- excepción: USAGE, sin él un rol no ve los objetos del esquema
    TO rol_administrador, rol_institucion, rol_comercio, rol_guia, rol_visitante, rol_reportes, rol_app;
@@ -104,9 +101,8 @@ END $$;
 REVOKE EXECUTE ON ALL ROUTINES IN SCHEMA public FROM PUBLIC;             -- excepción: PUBLIC, EXECUTE abierto por defecto
 ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON ROUTINES FROM PUBLIC;         -- excepción: PUBLIC, EXECUTE abierto por defecto
 
--- -----------------------------------------------------------------------------
+
 -- 4. Administrador: todas las tablas y rutinas
--- -----------------------------------------------------------------------------
 GRANT SELECT, INSERT, UPDATE, DELETE
    ON estado, municipio, parroquia, categoria, hito, horario_visita, clasificado_en, evento, programa,
       anclaje, anclaje_hipervinculo, modalidad, via, via_tridimensionalidad, permite, parada, adyacente_a,
@@ -120,9 +116,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE
 -- sp_vencer_credenciales_expiradas, que solo ejecuta el administrador.
 GRANT EXECUTE ON ALL ROUTINES IN SCHEMA public TO rol_administrador;   -- excepción: ON ALL, para no enumerar todas las rutinas
 
--- -----------------------------------------------------------------------------
+
 -- 5. Lectura: vistas públicas para todos los actores y la aplicación
--- -----------------------------------------------------------------------------
 GRANT SELECT
    ON va_territorio, va_categoria, va_modalidad, va_idioma, va_hito_evento, va_hito_parada,
       va_parada, va_via, va_via_modalidad, va_via_tridimensionalidad, va_ruta, va_ruta_hito, va_ruta_parada,
@@ -164,9 +159,8 @@ GRANT SELECT
       va_mis_rutas, va_historial, va_credencial
    TO rol_app;
 
--- -----------------------------------------------------------------------------
+
 -- 6. Institución: administra el patrimonio y la red de movilidad
--- -----------------------------------------------------------------------------
 GRANT SELECT
    ON estado, municipio, parroquia, categoria, hito, horario_visita, clasificado_en, evento, programa,
       anclaje, anclaje_hipervinculo, modalidad, via, permite, parada, adyacente_a, cercana_a,
@@ -189,27 +183,24 @@ GRANT EXECUTE ON PROCEDURE
       sp_prorrogar_incidencia, sp_resolver_incidencia
    TO rol_institucion;
 
--- -----------------------------------------------------------------------------
+
 -- 7. Comercio: sus servicios, sus experiencias y el canje de credenciales
--- -----------------------------------------------------------------------------
 GRANT EXECUTE ON PROCEDURE
       sp_registrar_servicio, sp_modificar_servicio, sp_eliminar_servicio, sp_crear_experiencia,
       sp_agregar_hito_experiencia, sp_agregar_servicio_experiencia, sp_canjear_credencial,
       sp_guardar_perfil_comercio
    TO rol_comercio;
 
--- -----------------------------------------------------------------------------
+
 -- 8. Guía: sus experiencias, el canje de credenciales y los reportes de incidencias
--- -----------------------------------------------------------------------------
 GRANT EXECUTE ON PROCEDURE
       sp_crear_experiencia, sp_agregar_hito_experiencia, sp_agregar_servicio_experiencia, sp_canjear_credencial,
       sp_reportar_incidencia, sp_guardar_perfil_guia, sp_quitar_especialidades, sp_agregar_especialidad,
       sp_agregar_idioma_guia, sp_quitar_idioma_guia
    TO rol_guia;
 
--- -----------------------------------------------------------------------------
+
 -- 9. Visitante: sus rutas, historial, credenciales, evaluaciones e incidencias
--- -----------------------------------------------------------------------------
 GRANT EXECUTE ON PROCEDURE
       sp_crear_ruta_dinamica, sp_agregar_hito_ruta, sp_agregar_modalidad_ruta, sp_registrar_paso,
       sp_modificar_paso, sp_eliminar_paso, sp_registrar_recorrido, sp_modificar_recorrido, sp_eliminar_recorrido,
@@ -217,9 +208,8 @@ GRANT EXECUTE ON PROCEDURE
       sp_reportar_incidencia, sp_guardar_perfil_visitante, sp_quitar_accesibilidades, sp_agregar_accesibilidad
    TO rol_visitante;
 
--- -----------------------------------------------------------------------------
+
 -- 10. Aplicación web: ejecuta los procedimientos que usan sus pantallas
--- -----------------------------------------------------------------------------
 GRANT EXECUTE ON FUNCTION fn_login TO rol_app;
 
 GRANT EXECUTE ON PROCEDURE
@@ -242,9 +232,8 @@ GRANT EXECUTE ON PROCEDURE
       sp_resolver_incidencia, sp_registrar_evaluacion
    TO rol_app;
 
--- -----------------------------------------------------------------------------
+
 -- 11. Revocación explícita: ningún rol distinto del administrador toca las
 --     tablas que guardan contraseñas.
--- -----------------------------------------------------------------------------
 REVOKE ALL ON visitante, guia, comercio, institucion
   FROM rol_institucion, rol_comercio, rol_guia, rol_visitante, rol_reportes, rol_app;
