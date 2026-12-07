@@ -1,4 +1,4 @@
-// Crea la base si no existe y carga ../sql/rutasvenezuela_completo.sql.
+// Crea la base si no existe y carga los scripts 01 a 09 de ../sql, en orden.
 // Vuelve a crear las tablas: los datos se reinician en cada ejecución.
 // Uso: npm run db:setup [-- --con-pruebas]     Autor: Mauricio
 import { readFileSync } from "node:fs";
@@ -9,6 +9,8 @@ if (!DATABASE_ADMIN_URL || !DATABASE_URL) {
   console.error("Faltan DATABASE_ADMIN_URL o DATABASE_URL en web/.env (ver .env.example).");
   process.exit(1);
 }
+const SCRIPTS = ["01_drop.sql", "02_create.sql", "03_alter.sql", "04_indices.sql", "05_integridad.sql",
+  "06_insert.sql", "07_consultas.sql", "08_reportes.sql", "09_seguridad.sql"];
 const leer = (f) => readFileSync(new URL(`../../sql/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const destino = new URL(DATABASE_ADMIN_URL);
 const base = decodeURIComponent(destino.pathname.slice(1));
@@ -28,6 +30,19 @@ async function crearBase() {
   if (rowCount === 0) await c.query(`CREATE DATABASE ${c.escapeIdentifier(base)}`);
   console.log(`Base ${base}: ${rowCount === 0 ? "creada" : "ya existía, se recarga"}.`);
   await c.end();
+}
+
+// Si un script falla, la carga se detiene y el error dice cuál fue.
+async function cargar(c) {
+  for (const [i, archivo] of SCRIPTS.entries()) {
+    try {
+      await c.query(leer(archivo));
+    } catch (err) {
+      err.message = `${archivo}: ${err.message}`;
+      throw err;
+    }
+    console.log(`  ${archivo} cargado (${i + 1} de ${SCRIPTS.length})`);
+  }
 }
 
 // Cada prueba es un bloque BEGIN … ROLLBACK precedido por «debe fallar» o «debe funcionar».
@@ -51,12 +66,11 @@ try {
   await crearBase();
   const c = await conectar(destino);
   await c.query("SET client_min_messages = warning");
-  await c.query(leer("rutasvenezuela_completo.sql"));
+  await cargar(c);
   // La cuenta de la aplicación toma la contraseña de DATABASE_URL.
   if (decodeURIComponent(app.username) === "u_app") {
     await c.query(`ALTER USER u_app WITH PASSWORD ${c.escapeLiteral(decodeURIComponent(app.password))}`);
   }
-  console.log("Cargado rutasvenezuela_completo.sql.");
   if (process.argv.includes("--con-pruebas")) await probar(c);
   await c.end();
 } catch (err) {
